@@ -2,24 +2,21 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { queryOptions, useSuspenseQuery } from "@tanstack/react-query";
 import { ArrowLeft, Bell, ExternalLink, FileText, Plus, Sparkles } from "lucide-react";
 import { getFiiDetail } from "@/lib/market.functions";
-import { evaluateRadarScore, isB3Open, monthLabel } from "@/lib/fii";
+import { evaluateRadarScore, monthLabel } from "@/lib/fii";
 import {
   formatBRL,
   formatCompactBRL,
   formatDate,
   formatDateTime,
-  formatDateTimeBR,
   formatDecimal,
   formatNumber,
   formatPctValue,
 } from "@/lib/format";
-import { quoteTrust } from "@/lib/quote-trust";
 import { useQuotes } from "@/hooks/use-portfolio";
 import { useMarket } from "@/hooks/use-market";
 import { useScoreWeights } from "@/hooks/use-score-weights";
 import { Button } from "@/components/ui/button";
 import { ScoreBadge } from "@/components/app/market";
-import { PriceBadge } from "@/components/app/ui";
 import { PriceCeilingCard } from "@/components/app/price-ceiling";
 import { DividendBars } from "@/components/app/charts";
 import { ScoreBreakdown } from "@/components/app/score-breakdown";
@@ -88,14 +85,6 @@ function FiiPage() {
 
   const price = live?.price ?? d.price;
   const change = live?.changePercent ?? d.changeDay;
-  const trust = live
-    ? quoteTrust({
-        source: live.source,
-        updatedAt: live.updatedAt,
-        stale: live.stale,
-        marketOpen: isB3Open(new Date()),
-      })
-    : null;
   const facts = {
     dy: d.dy,
     liquidity: row?.liquidity ?? d.avgVolume2m,
@@ -151,21 +140,16 @@ function FiiPage() {
               {change >= 0 ? "▲" : "▼"} {formatPctValue(Math.abs(change))} hoje
             </span>
           )}
-          <span className="inline-flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-            {trust ? (
-              <>
-                <PriceBadge trust={trust} />
-                <span>
-                  {trust.updatedAt
-                    ? `${formatDateTimeBR(trust.updatedAt)} (Brasília)`
-                    : trust.provider}
-                </span>
-              </>
-            ) : d.lastQuoteDate ? (
-              `Fechamento de ${formatDate(d.lastQuoteDate)}`
-            ) : (
-              ""
-            )}
+          <span className="text-xs text-muted-foreground">
+            {live
+              ? live.source === "close" || live.stale
+                ? live.updatedAt
+                  ? `Última cotação de ${formatDate(live.updatedAt)}`
+                  : "Última cotação disponível"
+                : "B3 · cotação ao vivo"
+              : d.lastQuoteDate
+                ? `Fechamento de ${formatDate(d.lastQuoteDate)}`
+                : ""}
           </span>
         </div>
         <div className="mt-5 flex flex-wrap gap-2">

@@ -19,35 +19,16 @@ import {
   type B3Trade,
 } from "@/lib/b3-import";
 import { formatBRL, formatDate, formatNumber, todayISO } from "@/lib/format";
-import { validateTrade } from "@/lib/validation";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
-function SummaryItem({
-  label,
-  value,
-  tone,
-}: {
-  label: string;
-  value: ReactNode;
-  tone?: "gain" | "loss" | "warning";
-}) {
+function SummaryItem({ label, value, tone }: { label: string; value: ReactNode; tone?: "gain" | "loss" | "warning" }) {
   return (
     <div className="rounded-lg bg-background/60 px-3 py-2">
-      <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-        {label}
-      </p>
-      <p
-        className={`num mt-0.5 text-sm font-semibold ${tone === "gain" ? "text-gain" : tone === "loss" ? "text-loss" : tone === "warning" ? "text-warning" : ""}`}
-      >
+      <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{label}</p>
+      <p className={`num mt-0.5 text-sm font-semibold ${tone === "gain" ? "text-gain" : tone === "loss" ? "text-loss" : tone === "warning" ? "text-warning" : ""}`}>
         {value}
       </p>
     </div>
@@ -88,59 +69,26 @@ export function ImportB3Dialog({
   const [reading, setReading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const tradeSplit =
-    parsed?.format === "trades" ? splitNewTrades(parsed.trades, transactions) : null;
-  const sync =
-    parsed?.format === "position"
-      ? buildPositionSync(parsed.positions, positions, parsed.referenceDate)
-      : null;
+  const tradeSplit = parsed?.format === "trades" ? splitNewTrades(parsed.trades, transactions) : null;
+  const sync = parsed?.format === "position" ? buildPositionSync(parsed.positions, positions, parsed.referenceDate) : null;
   const inserts = tradeSplit?.fresh ?? sync?.inserts ?? [];
   const total = inserts.reduce((s, t) => s + t.quantity * t.price, 0);
   const segmentFixes = planSegmentFixes(positions, segments);
 
   const mutation = useMutation({
     mutationFn: async () => {
-      if (inserts.length === 0 && segmentFixes.length === 0)
-        throw new Error("Nenhuma operação nova para importar");
-      const today = todayISO();
-      const invalid = inserts
-        .map((row) => ({
-          row,
-          result: validateTrade(
-            {
-              ticker: row.ticker,
-              kind: row.kind,
-              quantity: Number(row.quantity),
-              price: Number(row.price),
-              fees: Number(row.fees),
-              trade_date: row.trade_date,
-            },
-            { today },
-          ),
-        }))
-        .filter(({ result }) => !result.ok);
-      if (invalid.length > 0) {
-        const sample = invalid
-          .slice(0, 3)
-          .map(({ row, result }) => `${row.ticker}: ${result.errors[0]}`)
-          .join(" · ");
-        throw new Error(`${invalid.length} linha(s) inválida(s) na planilha. ${sample}`);
-      }
+      if (inserts.length === 0 && segmentFixes.length === 0) throw new Error("Nenhuma operação nova para importar");
       const userId = await currentUserId();
 
       const held = new Set(positions.map((p) => p.ticker));
-      const newTickers = Array.from(new Set(inserts.map((t) => t.ticker))).filter(
-        (t) => !held.has(t),
-      );
+      const newTickers = Array.from(new Set(inserts.map((t) => t.ticker))).filter((t) => !held.has(t));
       if (newTickers.length > 0) {
-        const { error: assetError } = await supabase.from("assets").upsert(
-          newTickers.map((ticker) => ({
-            user_id: userId,
-            ticker,
-            segment: segments[ticker] ?? "Outros",
-          })),
-          { onConflict: "user_id,ticker", ignoreDuplicates: true },
-        );
+        const { error: assetError } = await supabase
+          .from("assets")
+          .upsert(
+            newTickers.map((ticker) => ({ user_id: userId, ticker, segment: segments[ticker] ?? "Outros" })),
+            { onConflict: "user_id,ticker", ignoreDuplicates: true },
+          );
         if (assetError) throw assetError;
       }
 
@@ -166,9 +114,7 @@ export function ImportB3Dialog({
         trade_date: t.trade_date,
       }));
       for (let i = 0; i < rows.length; i += 500) {
-        const { error: insertError } = await supabase
-          .from("transactions")
-          .insert(rows.slice(i, i + 500));
+        const { error: insertError } = await supabase.from("transactions").insert(rows.slice(i, i + 500));
         if (insertError) throw insertError;
       }
       return { inserted: inserts.length, fixed: segmentFixes.length };
@@ -214,8 +160,7 @@ export function ImportB3Dialog({
     setReading(true);
     try {
       const sheets = await readSheets(file);
-      if (sheets.length === 0)
-        throw new Error("Planilha vazia ou em um formato que não consegui abrir.");
+      if (sheets.length === 0) throw new Error("Planilha vazia ou em um formato que não consegui abrir.");
       let result = parseB3Sheets(sheets, { fileName: file.name, today: todayISO() });
       let marketRows: { ticker: string; segment: string | null }[] = [];
 
@@ -225,22 +170,15 @@ export function ImportB3Dialog({
         // The trade history may include stocks and units: keep only codes that exist in the FII list.
         if (result.format === "trades" && marketRows.length > 0) {
           const known = new Set(marketRows.map((r) => r.ticker));
-          result = parseB3Sheets(sheets, {
-            fileName: file.name,
-            today: todayISO(),
-            knownFiiTickers: known,
-          });
+          result = parseB3Sheets(sheets, { fileName: file.name, today: todayISO(), knownFiiTickers: known });
         }
       } catch (marketError) {
         console.error("market list unavailable for import", marketError);
       }
 
-      if (result.format === "unknown")
-        throw new Error(result.issues[0] ?? "Layout não reconhecido.");
-      if (result.format === "trades" && result.trades.length === 0)
-        throw new Error("Nenhuma negociação de FII encontrada na planilha.");
-      if (result.format === "position" && result.positions.length === 0)
-        throw new Error("Nenhuma posição de FII encontrada na planilha.");
+      if (result.format === "unknown") throw new Error(result.issues[0] ?? "Layout não reconhecido.");
+      if (result.format === "trades" && result.trades.length === 0) throw new Error("Nenhuma negociação de FII encontrada na planilha.");
+      if (result.format === "position" && result.positions.length === 0) throw new Error("Nenhuma posição de FII encontrada na planilha.");
       setParsed(result);
       setSegments(resolveImportSegments(result, marketRows));
     } catch (err) {
@@ -270,109 +208,72 @@ export function ImportB3Dialog({
         <div className="grid gap-4">
           <p className="text-sm text-muted-foreground">
             Baixe a planilha em <strong>Área do Investidor → Posição</strong> (foto da carteira) ou{" "}
-            <strong>Movimentação → Negociação</strong> (histórico completo, com preço de compra).
-            Aceita <strong>.xlsx</strong> e <strong>.csv</strong>.
+            <strong>Movimentação → Negociação</strong> (histórico completo, com preço de compra). Aceita{" "}
+            <strong>.xlsx</strong> e <strong>.csv</strong>.
           </p>
 
           <div className="grid gap-2">
             <Label htmlFor="b3-file">Arquivo da B3</Label>
-            <Input
-              id="b3-file"
-              type="file"
-              accept=".xlsx,.csv,text/csv"
-              onChange={onFile}
-              disabled={reading || mutation.isPending}
-            />
+            <Input id="b3-file" type="file" accept=".xlsx,.csv,text/csv" onChange={onFile} disabled={reading || mutation.isPending} />
             {reading && <p className="text-xs text-muted-foreground">Lendo {fileName}…</p>}
           </div>
 
-          {error && (
-            <p className="rounded-lg border border-loss/30 bg-loss/10 p-3 text-sm text-loss">
-              {error}
-            </p>
-          )}
+          {error && <p className="rounded-lg border border-loss/30 bg-loss/10 p-3 text-sm text-loss">{error}</p>}
 
           {parsed && (
             <>
               <div className="rounded-xl border border-border p-4">
                 <p className="text-sm font-semibold">
-                  {parsed.format === "position"
-                    ? "Posição da carteira"
-                    : "Histórico de negociações"}
-                  <span className="ml-2 text-xs font-normal text-muted-foreground">
-                    {parsed.sheet ?? fileName}
-                  </span>
+                  {parsed.format === "position" ? "Posição da carteira" : "Histórico de negociações"}
+                  <span className="ml-2 text-xs font-normal text-muted-foreground">{parsed.sheet ?? fileName}</span>
                 </p>
                 <div className="mt-3 grid grid-cols-2 gap-2 md:grid-cols-4">
                   {parsed.format === "position" ? (
                     <>
-                      <SummaryItem
-                        label="Novas compras"
-                        value={sync?.inserts.length ?? 0}
-                        tone="gain"
-                      />
+                      <SummaryItem label="Novas compras" value={sync?.inserts.length ?? 0} tone="gain" />
                       <SummaryItem label="Já iguais" value={sync?.unchanged.length ?? 0} />
-                      <SummaryItem
-                        label="Ajustes"
-                        value={sync?.increased.length ?? 0}
-                        tone="warning"
-                      />
+                      <SummaryItem label="Ajustes" value={sync?.increased.length ?? 0} tone="warning" />
                       <SummaryItem label="Total" value={formatBRL(total)} />
                     </>
                   ) : (
                     <>
-                      <SummaryItem
-                        label="Novas"
-                        value={tradeSplit?.fresh.length ?? 0}
-                        tone="gain"
-                      />
+                      <SummaryItem label="Novas" value={tradeSplit?.fresh.length ?? 0} tone="gain" />
                       <SummaryItem label="Já cadastradas" value={tradeSplit?.duplicates ?? 0} />
-                      <SummaryItem
-                        label="Fundos"
-                        value={new Set(parsed.trades.map((t) => t.ticker)).size}
-                      />
+                      <SummaryItem label="Fundos" value={new Set(parsed.trades.map((t) => t.ticker)).size} />
                       <SummaryItem label="Total" value={formatBRL(total)} />
                     </>
                   )}
                 </div>
                 {parsed.format === "position" && (
                   <p className="mt-3 text-xs text-muted-foreground">
-                    A posição traz a quantidade e o preço de fechamento de{" "}
-                    {formatDate(parsed.referenceDate)}, mas não o seu preço médio. Para as cotas que
-                    faltarem na carteira, usamos esse preço como custo inicial; as posições já
-                    iguais não são duplicadas. Se você também tem o histórico de negociações,
-                    prefira importá-lo: as compras criadas aqui não são reconhecidas como duplicadas
-                    pelo histórico depois.
+                    A posição traz a quantidade e o preço de fechamento de {formatDate(parsed.referenceDate)}, mas não o seu preço médio.
+                    Para as cotas que faltarem na carteira, usamos esse preço como custo inicial; as posições já iguais não são duplicadas.
+                    Se você também tem o histórico de negociações, prefira importá-lo: as compras criadas aqui não são reconhecidas como
+                    duplicadas pelo histórico depois.
                   </p>
                 )}
                 {parsed.format === "trades" && (
                   <p className="mt-3 text-xs text-muted-foreground">
-                    Importa o histórico com data e preço de compra/venda e ignora o que já está
-                    cadastrado. Assim o preço médio e o resultado ficam corretos.
+                    Importa o histórico com data e preço de compra/venda e ignora o que já está cadastrado. Assim o preço médio e o
+                    resultado ficam corretos.
                   </p>
                 )}
                 <p className="mt-2 text-xs text-muted-foreground">
-                  O tipo de cada fundo (Logística, Shoppings, Papel, Fundo de fundos, Agro…) é
-                  identificado pela descrição do arquivo e pelos dados de mercado. Fundos que já
-                  estão na carteira mantêm o tipo que você escolheu.
+                  O tipo de cada fundo (Logística, Shoppings, Papel, Fundo de fundos, Agro…) é identificado pela descrição do arquivo e
+                  pelos dados de mercado. Fundos que já estão na carteira mantêm o tipo que você escolheu.
                 </p>
               </div>
 
               {sync && sync.shrinks.length > 0 && (
                 <p className="rounded-lg border border-warning/30 bg-warning/10 p-3 text-xs">
                   Você tem mais cotas no app do que na B3 em{" "}
-                  {sync.shrinks
-                    .map(
-                      (s) => `${s.ticker} (${formatNumber(s.current)} → ${formatNumber(s.target)})`,
-                    )
-                    .join(", ")}
-                  . Esses fundos não serão alterados; revise manualmente.
+                  {sync.shrinks.map((s) => `${s.ticker} (${formatNumber(s.current)} → ${formatNumber(s.target)})`).join(", ")}. Esses fundos
+                  não serão alterados; revise manualmente.
                 </p>
               )}
               {sync && sync.absent.length > 0 && (
                 <p className="rounded-lg border border-warning/30 bg-warning/10 p-3 text-xs">
-                  Na sua carteira mas fora da planilha: {sync.absent.join(", ")}. Se já vendeu,
-                  remova essas operações na aba Operações.
+                  Na sua carteira mas fora da planilha: {sync.absent.join(", ")}. Se já vendeu, remova essas operações na aba Operações.
                 </p>
               )}
               {parsed.ignoredAssets.length > 0 && (
@@ -381,9 +282,7 @@ export function ImportB3Dialog({
                   {parsed.ignoredAssets.length > 12 ? "…" : ""}.
                 </p>
               )}
-              {parsed.issues.length > 0 && (
-                <p className="text-xs text-warning">{parsed.issues.join(" ")}</p>
-              )}
+              {parsed.issues.length > 0 && <p className="text-xs text-warning">{parsed.issues.join(" ")}</p>}
 
               {preview.length > 0 && (
                 <div className="overflow-hidden rounded-xl border border-border">
@@ -392,9 +291,7 @@ export function ImportB3Dialog({
                       <tr>
                         <th className="px-3 py-2">Fundo</th>
                         <th className="px-3 py-2">Tipo</th>
-                        <th className="px-3 py-2">
-                          {parsed.format === "position" ? "Preço de fechamento" : "Data"}
-                        </th>
+                        <th className="px-3 py-2">{parsed.format === "position" ? "Preço de fechamento" : "Data"}</th>
                         <th className="px-3 py-2 text-right">Cotas</th>
                         <th className="px-3 py-2 text-right">Valor</th>
                       </tr>
@@ -405,9 +302,7 @@ export function ImportB3Dialog({
                           <td className="px-3 py-2 font-semibold">
                             {t.ticker}
                             {parsed.format === "trades" && (
-                              <span
-                                className={`ml-2 text-[10px] font-bold uppercase ${t.kind === "buy" ? "text-gain" : "text-loss"}`}
-                              >
+                              <span className={`ml-2 text-[10px] font-bold uppercase ${t.kind === "buy" ? "text-gain" : "text-loss"}`}>
                                 {t.kind === "buy" ? "compra" : "venda"}
                               </span>
                             )}
@@ -418,30 +313,23 @@ export function ImportB3Dialog({
                             </span>
                           </td>
                           <td className="num px-3 py-2 text-muted-foreground">
-                            {parsed.format === "position"
-                              ? formatBRL(t.price)
-                              : formatDate(t.trade_date)}
+                            {parsed.format === "position" ? formatBRL(t.price) : formatDate(t.trade_date)}
                           </td>
                           <td className="num px-3 py-2 text-right">{formatNumber(t.quantity)}</td>
-                          <td className="num px-3 py-2 text-right">
-                            {formatBRL(t.quantity * t.price)}
-                          </td>
+                          <td className="num px-3 py-2 text-right">{formatBRL(t.quantity * t.price)}</td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                   {inserts.length > preview.length && (
-                    <p className="px-3 py-2 text-xs text-muted-foreground">
-                      + {inserts.length - preview.length} {kindLabel}(ões)…
-                    </p>
+                    <p className="px-3 py-2 text-xs text-muted-foreground">+ {inserts.length - preview.length} {kindLabel}(ões)…</p>
                   )}
                 </div>
               )}
 
               {segmentFixes.length > 0 && (
                 <p className="rounded-lg border border-warning/30 bg-warning/10 p-3 text-xs">
-                  {segmentFixes.length} fundo(s) que já estão na carteira ainda aparecem como
-                  “Outros”. Vou reclassificar:{" "}
+                  {segmentFixes.length} fundo(s) que já estão na carteira ainda aparecem como “Outros”. Vou reclassificar:{" "}
                   {segmentFixes
                     .slice(0, 6)
                     .map((f) => `${f.ticker} (${f.segment})`)
@@ -468,9 +356,7 @@ export function ImportB3Dialog({
                         : "Nada novo para importar"}
               </Button>
               {inserts.length === 0 && segmentFixes.length === 0 && parsed.format === "trades" && (
-                <p className="text-center text-xs text-muted-foreground">
-                  Todas as operações desta planilha já estão cadastradas.
-                </p>
+                <p className="text-center text-xs text-muted-foreground">Todas as operações desta planilha já estão cadastradas.</p>
               )}
             </>
           )}

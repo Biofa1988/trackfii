@@ -8,7 +8,6 @@ import {
   type Quote,
   type QuotesResult,
 } from "./quotes";
-import { createRateLimiter } from "./rate-limit";
 
 export type { Quote, QuotesResult, QuoteSource } from "./quotes";
 
@@ -26,9 +25,6 @@ const cache = new Map<string, { at: number; quote: Quote }>();
 const BRAPI_BLOCK_MS = 30 * 60 * 1000;
 let brapiBlockedUntil = 0;
 let brapiBlockReason: string | null = null;
-
-/** Stops one client from forcing external quote requests in a loop; cached quotes are still served. */
-const quotesLimiter = createRateLimiter({ windowMs: 10 * 60 * 1000, max: 60 });
 
 function blockBrapi(reason: string) {
   brapiBlockedUntil = Date.now() + BRAPI_BLOCK_MS;
@@ -82,7 +78,6 @@ export const getQuotes = createServerFn({ method: "POST" })
   }))
   .handler(async ({ data, context }): Promise<QuotesResult> => {
     const token = normalizeApiToken(process.env["BRAPI_TOKEN"] ?? process.env["BRAPI_API_KEY"]);
-    const externalAllowed = quotesLimiter.take(context.userId);
     if (Date.now() >= brapiBlockedUntil) brapiBlockReason = null;
     const ttl = quoteCacheMs(new Date());
     const quotes: Record<string, Quote> = {};
@@ -101,28 +96,26 @@ export const getQuotes = createServerFn({ method: "POST" })
 
     // 1) Yahoo Finance: free and no quota, so it feeds the minute-by-minute refresh.
     let yahooFailures = 0;
-    if (externalAllowed) {
-      for (let i = 0; i < pending.length; i += 5) {
-        await Promise.all(
-          pending.slice(i, i + 5).map(async (ticker) => {
-            try {
-              const r = await fetchJson(`${YAHOO_URL}/${ticker}.SA?range=1d&interval=1m`);
-              const quote = r.ok ? yahooQuote(r.json) : null;
-              if (quote) remember(ticker, quote);
-              else yahooFailures++;
-            } catch (e) {
-              console.error(`Yahoo quote failed for ${ticker}`, e);
-              yahooFailures++;
-            }
-          }),
-        );
-      }
+    for (let i = 0; i < pending.length; i += 5) {
+      await Promise.all(
+        pending.slice(i, i + 5).map(async (ticker) => {
+          try {
+            const r = await fetchJson(`${YAHOO_URL}/${ticker}.SA?range=1d&interval=1m`);
+            const quote = r.ok ? yahooQuote(r.json) : null;
+            if (quote) remember(ticker, quote);
+            else yahooFailures++;
+          } catch (e) {
+            console.error(`Yahoo quote failed for ${ticker}`, e);
+            yahooFailures++;
+          }
+        }),
+      );
     }
 
     // 2) brapi for whatever Yahoo could not answer, while the key keeps working.
     const afterYahoo = pending.filter((t) => !quotes[t]);
     let brapiUsed = 0;
-    if (externalAllowed && token && afterYahoo.length > 0 && Date.now() >= brapiBlockedUntil) {
+    if (token && afterYahoo.length > 0 && Date.now() >= brapiBlockedUntil) {
       for (const ticker of afterYahoo) {
         if (Date.now() < brapiBlockedUntil) break;
         try {

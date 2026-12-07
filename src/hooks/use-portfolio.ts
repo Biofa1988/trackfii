@@ -3,13 +3,7 @@ import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-quer
 import type { QuotesResult } from "@/lib/quotes.functions";
 import { useServerFn } from "@tanstack/react-start";
 import { getQuotes } from "@/lib/quotes.functions";
-import {
-  alertsQuery,
-  assetsQuery,
-  dividendsQuery,
-  settingsQuery,
-  transactionsQuery,
-} from "@/lib/queries";
+import { alertsQuery, assetsQuery, dividendsQuery, settingsQuery, transactionsQuery } from "@/lib/queries";
 import {
   computePositions,
   dividendsLast12m,
@@ -23,7 +17,6 @@ import {
   totalReturn,
   type TxKind,
 } from "@/lib/fii";
-import { quoteTrust, type PriceOrigin, type QuoteTrust } from "@/lib/quote-trust";
 import { useDividendHistory } from "./use-dividend-history";
 
 export type PriceSource = "live" | "delayed" | "manual" | "cost";
@@ -37,12 +30,6 @@ export interface EnrichedPosition {
   invested: number;
   price: number;
   priceSource: PriceSource;
-  /** Which feed answered this price (yahoo, brapi, close) or manual/cost. */
-  priceOrigin: PriceOrigin;
-  /** Provider timestamp, when available. */
-  priceUpdatedAt: string | null;
-  /** Provider, freshness and the disclaimer shown next to the price. */
-  priceTrust: QuoteTrust;
   changePercent: number | null;
   marketValue: number;
   gain: number;
@@ -137,30 +124,18 @@ export function usePortfolio() {
     [divs],
   );
 
-  const marketOpen = isB3Open(today);
   const positions: EnrichedPosition[] = basePositions
     .map((p) => {
       const asset = assets.find((a) => a.ticker === p.ticker);
       const q = quotes[p.ticker];
       const manual = asset?.manual_price != null ? Number(asset.manual_price) : null;
-      const priceOrigin: PriceOrigin = q ? q.source : manual != null ? "manual" : "cost";
-      const trust = quoteTrust({
-        source: priceOrigin,
-        updatedAt: q?.updatedAt ?? null,
-        stale: q?.stale,
-        marketOpen,
-        now: today,
-      });
-      // Keep the legacy classification used by the alert evaluator, now derived from the trust rules
-      // (Yahoo is delayed, so it no longer claims to be live).
-      const priceSource: PriceSource =
-        trust.status === "realtime"
-          ? "live"
-          : trust.status === "manual"
-            ? "manual"
-            : trust.status === "cost"
-              ? "cost"
-              : "delayed";
+      const priceSource: PriceSource = q
+        ? q.source === "close" || q.stale
+          ? "delayed"
+          : "live"
+        : manual != null
+          ? "manual"
+          : "cost";
       const price = q ? q.price : manual != null ? manual : p.avgPrice;
       const marketValue = price * p.quantity;
       const gain = marketValue - p.invested;
@@ -177,9 +152,6 @@ export function usePortfolio() {
         invested: p.invested,
         price,
         priceSource,
-        priceOrigin,
-        priceUpdatedAt: q?.updatedAt ?? null,
-        priceTrust: trust,
         changePercent: q?.changePercent ?? null,
         marketValue,
         gain,
@@ -194,17 +166,6 @@ export function usePortfolio() {
       };
     })
     .sort((a, b) => b.marketValue - a.marketValue);
-
-  /** How many prices came from each provider, shown by the quote status bar. */
-  const quoteSources = useMemo(() => {
-    const counts = { yahoo: 0, brapi: 0, close: 0 };
-    for (const quote of Object.values(quotes)) {
-      if (quote.source === "yahoo" || quote.source === "brapi" || quote.source === "close") {
-        counts[quote.source] += 1;
-      }
-    }
-    return counts;
-  }, [quotes]);
 
   const patrimony = positions.reduce((s, p) => s + p.marketValue, 0);
   const invested = positions.reduce((s, p) => s + p.invested, 0);
@@ -223,8 +184,7 @@ export function usePortfolio() {
     quotes,
     quotesState: {
       loading: quotesQuery.isFetching,
-      marketOpen,
-      sources: quoteSources,
+      marketOpen: isB3Open(new Date()),
       configured: quotesQuery.data?.configured ?? null,
       warning: quotesQuery.data?.warning ?? null,
       errors: quotesQuery.data?.errors ?? [],

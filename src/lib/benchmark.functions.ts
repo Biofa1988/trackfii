@@ -10,7 +10,6 @@ import {
 } from "./benchmark";
 import { portfolioHistory, type PortfolioHistoryPoint } from "./dashboard";
 import { computePositions, type TxInput, type TxKind } from "./fii";
-import { createRateLimiter } from "./rate-limit";
 
 export interface BenchmarkResult {
   points: BenchmarkPoint[];
@@ -24,9 +23,6 @@ export interface BenchmarkResult {
 }
 
 const UA = { "User-Agent": "Mozilla/5.0 (compatible; TrackFii/1.0)", Accept: "application/json" };
-
-/** The comparison hits Yahoo/B3 for every holding, so it is throttled per user on the server. */
-const benchmarkLimiter = createRateLimiter({ windowMs: 10 * 60 * 1000, max: 12 });
 
 async function fetchJson(url: string): Promise<unknown> {
   const res = await fetch(url, { headers: UA });
@@ -49,17 +45,6 @@ async function ifixYear(year: number): Promise<MonthSeries> {
 export const getBenchmark = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }): Promise<BenchmarkResult> => {
-    if (!benchmarkLimiter.take(context.userId)) {
-      const message = "Muitas atualizações em sequência. Aguarde alguns minutos e tente de novo.";
-      return {
-        points: [],
-        included: [],
-        excluded: [],
-        error: message,
-        history: [],
-        historyError: message,
-      };
-    }
     const { data: txs, error } = await context.supabase
       .from("transactions")
       .select("ticker, kind, quantity, price, fees, trade_date");
