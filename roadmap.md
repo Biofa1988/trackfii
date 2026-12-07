@@ -36,3 +36,9 @@
 - [x] Painel admin: busca, ordenação, paginação e “última atividade” real por usuário
 - [x] Categorias padronizadas dos ativos (Papel, Tijolo, Desenvolvimento, FOF, Híbrido, Fiagro) com migração dos tipos antigos
 - [ ] Bloqueado/decisão do usuário: login Microsoft, push
+
+## Fase 4 (confiabilidade dos dados)
+- [x] Validação de compras, vendas (inclusive venda maior que a posição na data) e proventos antes de gravar
+- [x] Rótulo de confiança das cotações (provedor, atraso do Yahoo, fechamento e preço manual)
+- [x] Backup e restauração dos dados do usuário em JSON, com backup automático antes de restaurar
+- [x] Limite de uso por usuário nas consultas externas e no TrackFii AI

@@ -12,6 +12,7 @@ import {
   type TxKind,
 } from "./fii";
 import { concentrationBySegment, monthlyChange, variationFlags } from "./assistant-context";
+import { createRateLimiter } from "./rate-limit";
 
 export interface ChatMessage {
   role: "user" | "assistant";
@@ -47,21 +48,10 @@ Capacidades quando os dados permitirem:
 Finalize análises relevantes com um bloco curto "Fontes e limitações" baseado em "fontes_e_limitacoes".`;
 
 /** Best-effort per-user throttle so one session cannot burn the AI quota. Resets with the worker. */
-const RATE_WINDOW_MS = 10 * 60 * 1000;
-const RATE_MAX = 20;
-const rateHits = new Map<string, number[]>();
+const assistantLimiter = createRateLimiter({ windowMs: 10 * 60 * 1000, max: 20 });
 
 function underRateLimit(userId: string, now = Date.now()): boolean {
-  const recent = (rateHits.get(userId) ?? []).filter((t) => now - t < RATE_WINDOW_MS);
-  if (recent.length >= RATE_MAX) return false;
-  recent.push(now);
-  rateHits.set(userId, recent);
-  if (rateHits.size > 1_000) {
-    for (const [key, hits] of rateHits) {
-      if (hits.every((t) => now - t >= RATE_WINDOW_MS)) rateHits.delete(key);
-    }
-  }
-  return true;
+  return assistantLimiter.take(userId, now);
 }
 
 export const askAssistant = createServerFn({ method: "POST" })

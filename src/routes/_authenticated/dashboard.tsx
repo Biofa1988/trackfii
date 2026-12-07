@@ -135,6 +135,7 @@ function Dashboard() {
         hasPositions
         className=""
         marketOpen={p.quotesState.marketOpen}
+        sources={p.quotesState.sources}
         warning={p.quotesState.warning}
         loading={p.quotesState.loading}
         errors={p.quotesState.errors}
@@ -285,7 +286,7 @@ function Dashboard() {
               <li key={x.ticker} className="flex items-center justify-between gap-3 py-3">
                 <div className="min-w-0">
                   <p className="flex items-center gap-2 font-semibold">
-                    {x.ticker} <PriceBadge source={x.priceSource} />
+                    {x.ticker} <PriceBadge trust={x.priceTrust} source={x.priceSource} />
                   </p>
                   <p className="truncate text-xs text-muted-foreground">{x.segment}</p>
                 </div>

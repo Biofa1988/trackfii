@@ -5,11 +5,24 @@ import { Download, FileSpreadsheet, Pencil, Plus, Tags, Trash2, Wallet } from "l
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { usePortfolio } from "@/hooks/use-portfolio";
-import { buildB3TradesCsv, buildPositionsCsv, ceilingStatus, normalizeSegment, priceCeiling, type TxKind } from "@/lib/fii";
+import {
+  buildB3TradesCsv,
+  buildPositionsCsv,
+  ceilingStatus,
+  normalizeSegment,
+  priceCeiling,
+  type TxKind,
+} from "@/lib/fii";
 import { planSegmentFixes, segmentFromMarket } from "@/lib/b3-import";
 import { useTargetYield } from "@/hooks/use-target-yield";
 import { getMarket } from "@/lib/market.functions";
-import { assetsQuery, currentUserId, dividendsQuery, settingsQuery, transactionsQuery } from "@/lib/queries";
+import {
+  assetsQuery,
+  currentUserId,
+  dividendsQuery,
+  settingsQuery,
+  transactionsQuery,
+} from "@/lib/queries";
 import { formatBRL, formatDate, formatNumber, formatSignedPct, todayISO } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import {
@@ -41,9 +54,15 @@ export const Route = createFileRoute("/_authenticated/carteira")({
   head: () => ({
     meta: [
       { title: "Carteira — TrackFii" },
-      { name: "description", content: "Suas posições em FIIs com preço médio, cotação e rentabilidade." },
+      {
+        name: "description",
+        content: "Suas posições em FIIs com preço médio, cotação e rentabilidade.",
+      },
       { property: "og:title", content: "Carteira — TrackFii" },
-      { property: "og:description", content: "Suas posições em FIIs com preço médio, cotação e rentabilidade." },
+      {
+        property: "og:description",
+        content: "Suas posições em FIIs com preço médio, cotação e rentabilidade.",
+      },
     ],
   }),
   loader: ({ context }) =>
@@ -60,7 +79,9 @@ function Carteira() {
   const p = usePortfolio();
   const qc = useQueryClient();
   const targetYield = useTargetYield();
-  const tickers = Array.from(new Set([...p.positions.map((x) => x.ticker), ...p.assets.map((a) => a.ticker)]));
+  const tickers = Array.from(
+    new Set([...p.positions.map((x) => x.ticker), ...p.assets.map((a) => a.ticker)]),
+  );
 
   const del = useMutation({
     mutationFn: async (id: string) => {
@@ -74,7 +95,11 @@ function Carteira() {
     onError: (e: Error) => toast.error(e.message),
   });
 
-  const addBtn = <Button variant="hero"><Plus /> Operação</Button>;
+  const addBtn = (
+    <Button variant="hero">
+      <Plus /> Operação
+    </Button>
+  );
   const canExport = p.positions.length > 0 || p.transactions.length > 0;
   const missingTypes = p.positions.filter((x) => x.segment === "Outros").length;
   /** Assets stored with labels from the older category list, e.g. "Shoppings" instead of "Tijolo – Shopping". */
@@ -106,7 +131,10 @@ function Carteira() {
       const desired = Object.fromEntries(
         market.rows.map((r) => [r.ticker.toUpperCase(), segmentFromMarket(r.segment) ?? "Outros"]),
       );
-      const { data: rows, error } = await supabase.from("assets").select("ticker, segment").eq("user_id", userId);
+      const { data: rows, error } = await supabase
+        .from("assets")
+        .select("ticker, segment")
+        .eq("user_id", userId);
       if (error) throw error;
       const fixes = planSegmentFixes(rows ?? [], desired);
       for (const fix of fixes) {
@@ -125,9 +153,13 @@ function Carteira() {
     },
     onSuccess: ({ fixed, pending }) => {
       if (fixed === 0) {
-        toast.info("Não encontrei um tipo melhor para os fundos restantes. Ajuste manualmente no lápis do fundo.");
+        toast.info(
+          "Não encontrei um tipo melhor para os fundos restantes. Ajuste manualmente no lápis do fundo.",
+        );
       } else {
-        toast.success(`${fixed} fundo(s) com o tipo ajustado${pending > 0 ? ` · ${pending} sem tipo` : ""}`);
+        toast.success(
+          `${fixed} fundo(s) com o tipo ajustado${pending > 0 ? ` · ${pending} sem tipo` : ""}`,
+        );
       }
       qc.invalidateQueries({ queryKey: ["assets"] });
     },
@@ -162,11 +194,20 @@ function Carteira() {
         action={
           <div className="flex flex-wrap items-center gap-2">
             {typesToFix > 0 && (
-              <Button variant="ghost" onClick={() => fixTypes.mutate()} disabled={fixTypes.isPending}>
-                <Tags /> {fixTypes.isPending ? "Identificando…" : `Identificar tipos (${typesToFix})`}
+              <Button
+                variant="ghost"
+                onClick={() => fixTypes.mutate()}
+                disabled={fixTypes.isPending}
+              >
+                <Tags />{" "}
+                {fixTypes.isPending ? "Identificando…" : `Identificar tipos (${typesToFix})`}
               </Button>
             )}
-            <ImportB3Dialog trigger={importBtn} positions={p.positions} transactions={existingTrades} />
+            <ImportB3Dialog
+              trigger={importBtn}
+              positions={p.positions}
+              transactions={existingTrades}
+            />
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button variant="soft" disabled={!canExport}>
@@ -174,21 +215,32 @@ function Carteira() {
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <DropdownMenuItem disabled={p.positions.length === 0} onSelect={handleExportPositions}>
+                <DropdownMenuItem
+                  disabled={p.positions.length === 0}
+                  onSelect={handleExportPositions}
+                >
                   Posições (FIIs, qtd e preço médio)
                 </DropdownMenuItem>
-                <DropdownMenuItem disabled={p.transactions.length === 0} onSelect={handleExportTrades}>
+                <DropdownMenuItem
+                  disabled={p.transactions.length === 0}
+                  onSelect={handleExportTrades}
+                >
                   Negociações (padrão B3)
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
-            <TransactionDialog existingTickers={tickers} trigger={addBtn} />
+            <TransactionDialog
+              existingTickers={tickers}
+              transactions={existingTrades}
+              trigger={addBtn}
+            />
           </div>
         }
       />
       <QuotesStatus
         hasPositions={p.positions.length > 0}
         marketOpen={p.quotesState.marketOpen}
+        sources={p.quotesState.sources}
         warning={p.quotesState.warning}
         loading={p.quotesState.loading}
         errors={p.quotesState.errors}
@@ -219,7 +271,11 @@ function Carteira() {
                     positions={p.positions}
                     transactions={existingTrades}
                   />
-                  <TransactionDialog existingTickers={tickers} trigger={addBtn} />
+                  <TransactionDialog
+                    existingTickers={tickers}
+                    transactions={existingTrades}
+                    trigger={addBtn}
+                  />
                 </div>
               }
             />
@@ -227,8 +283,8 @@ function Carteira() {
             <>
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs text-muted-foreground">
-                  Preço teto com os proventos dos últimos 12 meses por cota. Os proventos vêm dos pagamentos do fundo;
-                  sem histórico, usamos os que você registrou.
+                  Preço teto com os proventos dos últimos 12 meses por cota. Os proventos vêm dos
+                  pagamentos do fundo; sem histórico, usamos os que você registrou.
                 </p>
                 <TargetYieldControl />
               </div>
@@ -250,9 +306,11 @@ function Carteira() {
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
                           <h3 className="flex items-center gap-2 text-lg font-semibold">
-                            {x.ticker} <PriceBadge source={x.priceSource} />
+                            {x.ticker} <PriceBadge trust={x.priceTrust} source={x.priceSource} />
                           </h3>
-                          <p className="truncate text-xs text-muted-foreground">{x.name ?? x.segment}</p>
+                          <p className="truncate text-xs text-muted-foreground">
+                            {x.name ?? x.segment}
+                          </p>
                         </div>
                         <div className="text-right">
                           <p className="num text-lg font-semibold">{formatBRL(x.marketValue)}</p>
@@ -264,19 +322,26 @@ function Carteira() {
                       <dl className="mt-4 grid grid-cols-2 gap-2 text-xs">
                         <div>
                           <dt className="text-muted-foreground">Cotas</dt>
-                          <dd className="num mt-0.5 text-sm font-medium">{formatNumber(x.quantity)}</dd>
+                          <dd className="num mt-0.5 text-sm font-medium">
+                            {formatNumber(x.quantity)}
+                          </dd>
                         </div>
                         <div>
                           <dt className="text-muted-foreground">Preço médio</dt>
-                          <dd className="num mt-0.5 text-sm font-medium">{formatBRL(x.avgPrice)}</dd>
+                          <dd className="num mt-0.5 text-sm font-medium">
+                            {formatBRL(x.avgPrice)}
+                          </dd>
                         </div>
                         <div>
                           <dt className="text-muted-foreground">Cotação</dt>
                           <dd className="num mt-0.5 text-sm font-medium">
                             {formatBRL(x.price)}
                             {x.changePercent != null && (
-                              <span className={`ml-1 text-[10px] ${x.changePercent >= 0 ? "text-gain" : "text-loss"}`}>
-                                {x.changePercent >= 0 ? "▲" : "▼"}{Math.abs(x.changePercent).toFixed(2)}%
+                              <span
+                                className={`ml-1 text-[10px] ${x.changePercent >= 0 ? "text-gain" : "text-loss"}`}
+                              >
+                                {x.changePercent >= 0 ? "▲" : "▼"}
+                                {Math.abs(x.changePercent).toFixed(2)}%
                               </span>
                             )}
                           </dd>
@@ -284,7 +349,8 @@ function Carteira() {
                         <div>
                           <dt className="text-muted-foreground">Preço teto ({targetYield}%)</dt>
                           <dd className="num mt-0.5 flex flex-wrap items-center gap-1.5 text-sm font-medium">
-                            {ceiling != null ? formatBRL(ceiling) : "—"} <CeilingBadge status={status} />
+                            {ceiling != null ? formatBRL(ceiling) : "—"}{" "}
+                            <CeilingBadge status={status} />
                           </dd>
                         </div>
                       </dl>
@@ -297,11 +363,16 @@ function Carteira() {
                                 : "Proventos que você registrou"
                             }
                           >
-                            Proventos 12m: <span className="num font-medium text-gain">{formatBRL(income12m)}</span>
+                            Proventos 12m:{" "}
+                            <span className="num font-medium text-gain">
+                              {formatBRL(income12m)}
+                            </span>
                           </p>
                           <p className="mt-0.5" title="Valorização da cota + proventos recebidos">
                             Retorno total:{" "}
-                            <span className={`num font-medium ${x.totalGain >= 0 ? "text-gain" : "text-loss"}`}>
+                            <span
+                              className={`num font-medium ${x.totalGain >= 0 ? "text-gain" : "text-loss"}`}
+                            >
                               {formatBRL(x.totalGain)} ({formatSignedPct(x.totalGainPct)})
                             </span>
                           </p>
@@ -311,12 +382,21 @@ function Carteira() {
                             ticker={x.ticker}
                             segment={x.segment}
                             manualPrice={x.manualPrice}
-                            trigger={<Button variant="ghost" size="icon" aria-label={`Editar ${x.ticker}`}><Pencil /></Button>}
+                            trigger={
+                              <Button variant="ghost" size="icon" aria-label={`Editar ${x.ticker}`}>
+                                <Pencil />
+                              </Button>
+                            }
                           />
                           <TransactionDialog
                             existingTickers={tickers}
+                            transactions={existingTrades}
                             defaultTicker={x.ticker}
-                            trigger={<Button variant="soft" size="sm"><Plus /> Operação</Button>}
+                            trigger={
+                              <Button variant="soft" size="sm">
+                                <Plus /> Operação
+                              </Button>
+                            }
                           />
                         </div>
                       </div>
@@ -337,17 +417,22 @@ function Carteira() {
                 <li key={t.id} className="flex items-center justify-between gap-3 px-4 py-3">
                   <div>
                     <p className="font-semibold">
-                      <span className={`mr-2 rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${t.kind === "buy" ? "bg-gain/15 text-gain" : "bg-loss/15 text-loss"}`}>
+                      <span
+                        className={`mr-2 rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${t.kind === "buy" ? "bg-gain/15 text-gain" : "bg-loss/15 text-loss"}`}
+                      >
                         {t.kind === "buy" ? "Compra" : "Venda"}
                       </span>
                       {t.ticker}
                     </p>
                     <p className="num mt-1 text-xs text-muted-foreground">
-                      {formatDate(t.trade_date)} · {formatNumber(Number(t.quantity))} × {formatBRL(Number(t.price))}
+                      {formatDate(t.trade_date)} · {formatNumber(Number(t.quantity))} ×{" "}
+                      {formatBRL(Number(t.price))}
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className="num text-sm font-medium">{formatBRL(Number(t.quantity) * Number(t.price) + Number(t.fees))}</span>
+                    <span className="num text-sm font-medium">
+                      {formatBRL(Number(t.quantity) * Number(t.price) + Number(t.fees))}
+                    </span>
                     <Button
                       variant="ghost"
                       size="icon"

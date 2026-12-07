@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import {
   Bell,
   Coins,
+  DatabaseBackup,
   FileBarChart2,
   FileText,
   LayoutDashboard,
@@ -45,6 +46,7 @@ import {
 import { Logo } from "./Logo";
 import { InstallAppButton } from "./InstallAppButton";
 import { ThemeToggle } from "./ThemeToggle";
+import { BackupDialog } from "./BackupDialog";
 
 const NAV = [
   { to: "/dashboard", label: "Resumo", icon: LayoutDashboard, mobile: true },
@@ -120,7 +122,16 @@ export function AppShell({ children }: { children: ReactNode }) {
                   <DropdownMenuLabel>Navegar</DropdownMenuLabel>
                   {NAV.filter((n) => !n.mobile).map((n) => (
                     <DropdownMenuItem key={n.to} asChild>
-                      <Link to={n.to}><n.icon /> {n.label === "Fatos" ? "Fatos relevantes" : n.label === "Alertas" ? "Metas e alertas" : n.label === "IRPF" ? "Relatório IRPF" : n.label}</Link>
+                      <Link to={n.to}>
+                        <n.icon />{" "}
+                        {n.label === "Fatos"
+                          ? "Fatos relevantes"
+                          : n.label === "Alertas"
+                            ? "Metas e alertas"
+                            : n.label === "IRPF"
+                              ? "Relatório IRPF"
+                              : n.label}
+                      </Link>
                     </DropdownMenuItem>
                   ))}
                   <DropdownMenuSeparator />
@@ -129,18 +140,34 @@ export function AppShell({ children }: { children: ReactNode }) {
                 {isAdmin && (
                   <>
                     <DropdownMenuItem asChild>
-                      <Link to="/admin"><Settings2 /> Administração</Link>
+                      <Link to="/admin">
+                        <Settings2 /> Administração
+                      </Link>
                     </DropdownMenuItem>
                     <DropdownMenuSeparator />
                   </>
                 )}
                 <DropdownMenuItem asChild>
-                  <Link to="/privacidade"><ShieldCheck /> Privacidade</Link>
+                  <Link to="/privacidade">
+                    <ShieldCheck /> Privacidade
+                  </Link>
                 </DropdownMenuItem>
+                <BackupDialog
+                  trigger={
+                    <DropdownMenuItem onSelect={(e) => e.preventDefault()}>
+                      <DatabaseBackup /> Backup e restauração
+                    </DropdownMenuItem>
+                  }
+                />
                 <DropdownMenuItem asChild>
-                  <Link to="/termos"><ScrollText /> Termos de uso</Link>
+                  <Link to="/termos">
+                    <ScrollText /> Termos de uso
+                  </Link>
                 </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setConfirmDelete(true)} className="text-loss focus:text-loss">
+                <DropdownMenuItem
+                  onSelect={() => setConfirmDelete(true)}
+                  className="text-loss focus:text-loss"
+                >
                   <Trash2 /> Excluir minha conta
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
@@ -176,7 +203,8 @@ export function AppShell({ children }: { children: ReactNode }) {
           <AlertDialogHeader>
             <AlertDialogTitle>Excluir sua conta?</AlertDialogTitle>
             <AlertDialogDescription>
-              Apagaremos definitivamente sua carteira, operações, proventos, metas, alertas e seu login. Isso não pode ser desfeito.
+              Apagaremos definitivamente sua carteira, operações, proventos, metas, alertas e seu
+              login. Isso não pode ser desfeito.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
