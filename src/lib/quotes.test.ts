@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { brapiQuote, normalizeApiToken, quoteCacheMs, yahooQuote } from "./quotes";
+import {
+  b3Quote,
+  b3TimestampToIso,
+  brapiQuote,
+  normalizeApiToken,
+  quoteCacheMs,
+  yahooQuote,
+} from "./quotes";
 
 describe("API token cleanup", () => {
   it("trims spaces and strips quotes pasted around the key", () => {
@@ -16,12 +23,91 @@ describe("API token cleanup", () => {
 });
 
 describe("quote cache window", () => {
-  it("keeps quotes for 5 minutes while B3 is open", () => {
-    expect(quoteCacheMs(new Date("2026-12-02T15:00:00Z"))).toBe(5 * 60_000); // Wed 12:00 BRT
+  it("keeps the official B3 quote for 45 seconds while B3 is open", () => {
+    // Wed 12:00 BRT: just under the 60 s client refresh so each refresh fetches a new price.
+    expect(quoteCacheMs(new Date("2026-12-02T15:00:00Z"), "b3")).toBe(45_000);
+    expect(quoteCacheMs(new Date("2026-12-02T15:00:00Z"))).toBe(45_000);
+  });
+  it("keeps delayed fallbacks for 5 minutes while B3 is open", () => {
+    const open = new Date("2026-12-02T15:00:00Z");
+    expect(quoteCacheMs(open, "yahoo")).toBe(5 * 60_000);
+    expect(quoteCacheMs(open, "brapi")).toBe(5 * 60_000);
+    expect(quoteCacheMs(open, "close")).toBe(5 * 60_000);
   });
   it("keeps quotes for 30 minutes outside trading hours", () => {
     expect(quoteCacheMs(new Date("2026-12-02T23:00:00Z"))).toBe(30 * 60_000); // Wed 20:00 BRT
-    expect(quoteCacheMs(new Date("2026-12-05T15:00:00Z"))).toBe(30 * 60_000); // Saturday
+    expect(quoteCacheMs(new Date("2026-12-05T15:00:00Z"), "b3")).toBe(30 * 60_000); // Saturday
+  });
+});
+
+describe("B3 official quote parsing", () => {
+  const payload = (overrides: Record<string, unknown> = {}) => ({
+    BizSts: { cd: "OK" },
+    Msg: { dtTm: "2026-12-23 14:25:06" },
+    Trad: [
+      {
+        scty: {
+          SctyQtn: { curPrc: 148.36, prcFlcn: 0.9869988 },
+          mkt: { nm: "Vista" },
+          symb: "HGLG11",
+          desc: "FII HGLG PAXCI",
+        },
+        ttlQty: 8951,
+      },
+    ],
+    ...overrides,
+  });
+
+  it("converts the B3 São Paulo timestamp to ISO UTC", () => {
+    expect(b3TimestampToIso("2026-12-23 14:25:06")).toBe("2026-12-23T17:25:06.000Z");
+    expect(b3TimestampToIso("")).toBeNull();
+    expect(b3TimestampToIso(undefined)).toBeNull();
+    expect(b3TimestampToIso("not-a-date")).toBeNull();
+  });
+
+  it("reads price, change, name, time and source", () => {
+    const q = b3Quote(payload());
+    expect(q).toEqual({
+      price: 148.36,
+      changePercent: 0.9869988,
+      name: "FII HGLG PAXCI",
+      updatedAt: "2026-12-23T17:25:06.000Z",
+      source: "b3",
+    });
+  });
+
+  it("prefers the Vista market when the ticker has more than one trade line", () => {
+    const q = b3Quote(
+      payload({
+        Trad: [
+          {
+            scty: {
+              SctyQtn: { curPrc: 99, prcFlcn: 0 },
+              mkt: { nm: "BMF" },
+              desc: "OTHER",
+            },
+          },
+          {
+            scty: {
+              SctyQtn: { curPrc: 148.36, prcFlcn: 0.98 },
+              mkt: { nm: "Vista" },
+              desc: "FII HGLG PAXCI",
+            },
+          },
+        ],
+      }),
+    );
+    expect(q?.price).toBe(148.36);
+    expect(q?.name).toBe("FII HGLG PAXCI");
+  });
+
+  it("returns null for unknown tickers, errors or a missing/zero price", () => {
+    expect(b3Quote(null)).toBeNull();
+    expect(b3Quote(payload({ BizSts: { cd: "ERROR" } }))).toBeNull();
+    expect(
+      b3Quote(payload({ Trad: [{ scty: { SctyQtn: { curPrc: 0 }, mkt: { nm: "Vista" } } }] })),
+    ).toBeNull();
+    expect(b3Quote(payload({ Trad: [] }))).toBeNull();
   });
 });
 

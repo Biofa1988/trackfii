@@ -20,6 +20,49 @@ describe("quoteAgeMinutes", () => {
 });
 
 describe("quoteTrust", () => {
+  it("treats a recent official B3 quote as real-time while B3 is open", () => {
+    const trust = quoteTrust({
+      source: "b3",
+      updatedAt: minutesAgo(1),
+      marketOpen: true,
+      now: NOW,
+    });
+    expect(trust.status).toBe("realtime");
+    expect(trust.provider).toBe("B3");
+    expect(trust.label).toBe("B3 · tempo real");
+    expect(trust.isDelayed).toBe(false);
+  });
+
+  it("labels the B3 quote as a closing price after B3 closes", () => {
+    const trust = quoteTrust({
+      source: "b3",
+      updatedAt: minutesAgo(5),
+      marketOpen: false,
+      now: NOW,
+    });
+    expect(trust.status).toBe("close");
+    expect(trust.label).toBe("B3 · fechamento");
+    expect(trust.isDelayed).toBe(true);
+  });
+
+  it("labels an old B3 quote as delayed while B3 is open", () => {
+    const old = quoteTrust({
+      source: "b3",
+      updatedAt: minutesAgo(REALTIME_MAX_AGE_MIN + 1),
+      marketOpen: true,
+      now: NOW,
+    });
+    const missing = quoteTrust({
+      source: "b3",
+      updatedAt: null,
+      marketOpen: true,
+      now: NOW,
+    });
+    expect(old.status).toBe("delayed");
+    expect(old.label).toBe("B3 · atrasada");
+    expect(missing.status).toBe("delayed");
+  });
+
   it("never calls Yahoo real-time, even with a fresh timestamp", () => {
     const trust = quoteTrust({
       source: "yahoo",

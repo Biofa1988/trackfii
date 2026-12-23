@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import {
+  b3Quote,
   brapiQuote,
   normalizeApiToken,
   quoteCacheMs,
@@ -12,6 +13,7 @@ import { createRateLimiter } from "./rate-limit";
 
 export type { Quote, QuotesResult, QuoteSource } from "./quotes";
 
+const B3_URL = "https://cotacao.b3.com.br/mds/api/v1/instrumentQuotation";
 const BRAPI_URL = "https://brapi.dev/api/quote";
 const YAHOO_URL = "https://query1.finance.yahoo.com/v8/finance/chart";
 const HEADERS = {
@@ -64,10 +66,11 @@ async function fetchJson(
 /**
  * Quotes for the portfolio and alert tickers.
  *
- * Yahoo Finance answers first (free, ~15 min delay, no quota); brapi is the fallback for the tickers Yahoo
- * could not answer, and the last close cached in `fii_market` (Fundamentus) is the last resort. This keeps the
- * portfolio priced even when the brapi key is missing, refused or out of quota — the old flow returned nothing
- * and the UI silently fell back to the average price.
+ * The official B3 quote endpoint answers first (free, no token, real-time during the trading session);
+ * Yahoo Finance (free, ~15 min delay, no quota) is the fallback for tickers B3 cannot answer, then brapi
+ * with the BRAPI_TOKEN/BRAPI_API_KEY secret, and the last close cached in `fii_market` (Fundamentus) is
+ * the last resort. This keeps the portfolio priced even when a provider is missing, refused or out of
+ * quota — the old flow returned nothing and the UI silently fell back to the average price.
  */
 export const getQuotes = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -84,13 +87,14 @@ export const getQuotes = createServerFn({ method: "POST" })
     const token = normalizeApiToken(process.env["BRAPI_TOKEN"] ?? process.env["BRAPI_API_KEY"]);
     const externalAllowed = quotesLimiter.take(context.userId);
     if (Date.now() >= brapiBlockedUntil) brapiBlockReason = null;
-    const ttl = quoteCacheMs(new Date());
+    const now = new Date();
     const quotes: Record<string, Quote> = {};
     const pending: string[] = [];
 
     for (const ticker of data.tickers) {
       const hit = cache.get(ticker);
-      if (hit && Date.now() - hit.at < ttl) quotes[ticker] = hit.quote;
+      if (hit && now.getTime() - hit.at < quoteCacheMs(now, hit.quote.source))
+        quotes[ticker] = hit.quote;
       else pending.push(ticker);
     }
 
@@ -99,17 +103,43 @@ export const getQuotes = createServerFn({ method: "POST" })
       cache.set(ticker, { at: Date.now(), quote });
     };
 
-    // 1) Yahoo Finance: free and no quota, so it feeds the minute-by-minute refresh.
-    let yahooFailures = 0;
+    // 1) Official B3 quote: free, no token, updates during the session (no 15 min delay like Yahoo).
+    let b3Failures = 0;
     if (externalAllowed) {
       for (let i = 0; i < pending.length; i += 5) {
         await Promise.all(
           pending.slice(i, i + 5).map(async (ticker) => {
             try {
+              const r = await fetchJson(`${B3_URL}/${ticker}`);
+              const quote = r.ok ? b3Quote(r.json) : null;
+              if (quote) remember(ticker, quote);
+              else b3Failures++;
+            } catch (e) {
+              console.error(`B3 quote failed for ${ticker}`, e);
+              b3Failures++;
+            }
+          }),
+        );
+      }
+    }
+
+    // 2) Yahoo Finance for whatever B3 could not answer (free, no quota, ~15 min delay).
+    const afterB3 = pending.filter((t) => !quotes[t]);
+    let yahooFailures = 0;
+    let yahooUsed = 0;
+    if (externalAllowed && afterB3.length > 0) {
+      for (let i = 0; i < afterB3.length; i += 5) {
+        await Promise.all(
+          afterB3.slice(i, i + 5).map(async (ticker) => {
+            try {
               const r = await fetchJson(`${YAHOO_URL}/${ticker}.SA?range=1d&interval=1m`);
               const quote = r.ok ? yahooQuote(r.json) : null;
-              if (quote) remember(ticker, quote);
-              else yahooFailures++;
+              if (quote) {
+                remember(ticker, quote);
+                yahooUsed++;
+              } else {
+                yahooFailures++;
+              }
             } catch (e) {
               console.error(`Yahoo quote failed for ${ticker}`, e);
               yahooFailures++;
@@ -119,7 +149,7 @@ export const getQuotes = createServerFn({ method: "POST" })
       }
     }
 
-    // 2) brapi for whatever Yahoo could not answer, while the key keeps working.
+    // 3) brapi for whatever B3 and Yahoo could not answer, while the key keeps working.
     const afterYahoo = pending.filter((t) => !quotes[t]);
     let brapiUsed = 0;
     if (externalAllowed && token && afterYahoo.length > 0 && Date.now() >= brapiBlockedUntil) {
@@ -158,7 +188,7 @@ export const getQuotes = createServerFn({ method: "POST" })
       }
     }
 
-    // 3) Last resort: the last close already cached from Fundamentus (one row per fund, ~1 day old at most).
+    // 4) Last resort: the last close already cached from Fundamentus (one row per fund, ~1 day old at most).
     const afterBrapi = pending.filter((t) => !quotes[t]);
     if (afterBrapi.length > 0) {
       const { data: rows, error } = await context.supabase
@@ -185,15 +215,20 @@ export const getQuotes = createServerFn({ method: "POST" })
 
     let warning: string | null = null;
     if (brapiBlockReason === "429")
-      warning = "limite de requisições da brapi atingido — cotações via Yahoo Finance.";
+      warning = "limite de requisições da brapi atingido — cotações via B3 e Yahoo Finance.";
     else if (brapiBlockReason === "401")
-      warning = "a chave da brapi foi recusada (401) — cotações via Yahoo Finance.";
+      warning = "a chave da brapi foi recusada (401) — cotações via B3 e Yahoo Finance.";
     else if (brapiBlockReason === "403")
-      warning = "o plano da brapi não libera cotações — usando Yahoo Finance.";
-    else if (yahooFailures > 0 && brapiUsed > 0)
-      warning = "Yahoo Finance indisponível para alguns fundos — usando brapi.";
-    else if (yahooFailures > 0 && !token)
-      warning = "Yahoo Finance indisponível e brapi não configurada (BRAPI_TOKEN).";
+      warning = "o plano da brapi não libera cotações — usando B3 e Yahoo Finance.";
+    else if (b3Failures > 0 && yahooUsed > 0 && brapiUsed > 0)
+      warning =
+        "B3 indisponível para alguns fundos — usando Yahoo Finance (atraso de ~15 min) e brapi.";
+    else if (b3Failures > 0 && yahooUsed > 0)
+      warning = "B3 indisponível para alguns fundos — usando Yahoo Finance (atraso de ~15 min).";
+    else if (b3Failures > 0 && brapiUsed > 0)
+      warning = "B3 indisponível para alguns fundos — usando brapi.";
+    else if (b3Failures > 0 && yahooFailures > 0 && !token)
+      warning = "B3 e Yahoo Finance indisponíveis e brapi não configurada (BRAPI_TOKEN).";
 
     return {
       configured: token != null,

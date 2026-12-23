@@ -197,9 +197,14 @@ export function usePortfolio() {
 
   /** How many prices came from each provider, shown by the quote status bar. */
   const quoteSources = useMemo(() => {
-    const counts = { yahoo: 0, brapi: 0, close: 0 };
+    const counts = { b3: 0, yahoo: 0, brapi: 0, close: 0 };
     for (const quote of Object.values(quotes)) {
-      if (quote.source === "yahoo" || quote.source === "brapi" || quote.source === "close") {
+      if (
+        quote.source === "b3" ||
+        quote.source === "yahoo" ||
+        quote.source === "brapi" ||
+        quote.source === "close"
+      ) {
         counts[quote.source] += 1;
       }
     }

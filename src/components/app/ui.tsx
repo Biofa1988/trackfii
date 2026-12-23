@@ -138,11 +138,12 @@ export function QuotesStatus({
   onRefresh: () => void;
   hasPositions: boolean;
   /** How many prices came from each provider, so the source is explicit. */
-  sources?: { yahoo: number; brapi: number; close: number };
+  sources?: { b3?: number; yahoo: number; brapi: number; close: number };
 }) {
   if (!hasPositions) return null;
   const providerParts = sources
     ? [
+        (sources.b3 ?? 0) > 0 ? `B3 ${sources.b3}` : null,
         sources.yahoo > 0 ? `Yahoo ${sources.yahoo}` : null,
         sources.brapi > 0 ? `brapi ${sources.brapi}` : null,
         sources.close > 0 ? `fechamento ${sources.close}` : null,
