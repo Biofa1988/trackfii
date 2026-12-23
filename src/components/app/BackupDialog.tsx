@@ -221,6 +221,9 @@ export function BackupDialog({ trigger }: { trigger: ReactNode }) {
     reset();
     setFileName(file.name);
     try {
+      if (file.size > 20 * 1024 * 1024) {
+        throw new Error("O arquivo excede o limite de 20 MB.");
+      }
       const text = await file.text();
       let parsedJson: unknown;
       try {

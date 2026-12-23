@@ -194,7 +194,9 @@ export function parseFacts(html: string, fund: string | null): FactItem[] {
 }
 
 export function fnetDocUrl(id: string | number): string {
-  return `https://fnet.bmfbovespa.com.br/fnet/publico/exibirDocumento?id=${id}`;
+  const clean = String(id).trim();
+  if (!/^\d+$/.test(clean)) return "";
+  return `https://fnet.bmfbovespa.com.br/fnet/publico/exibirDocumento?id=${clean}`;
 }
 
 interface FnetDoc {
@@ -209,12 +211,15 @@ interface FnetDoc {
 /** B3 Fundos.NET search JSON → fact items. */
 export function parseFnet(json: { data?: FnetDoc[] }): FactItem[] {
   return (json.data ?? [])
-    .map((d) => ({
-      id: String(d.id),
-      date: parseBRDate(d.dataEntrega) ?? "",
-      kind: (d.tipoDocumento?.trim() || d.categoriaDocumento?.trim() || "Fato relevante").trim(),
-      fund: (d.nomePregao?.trim() || d.descricaoFundo?.trim() || null) as string | null,
-      url: fnetDocUrl(d.id),
-    }))
-    .filter((d) => d.date !== "");
+    .map((d) => {
+      const url = fnetDocUrl(d.id);
+      return {
+        id: String(d.id),
+        date: parseBRDate(d.dataEntrega) ?? "",
+        kind: (d.tipoDocumento?.trim() || d.categoriaDocumento?.trim() || "Fato relevante").trim(),
+        fund: (d.nomePregao?.trim() || d.descricaoFundo?.trim() || null) as string | null,
+        url,
+      };
+    })
+    .filter((d) => d.date !== "" && d.url !== "");
 }

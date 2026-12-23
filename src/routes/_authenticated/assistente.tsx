@@ -47,7 +47,7 @@ interface UiMessage extends ChatMessage {
   meta?: AssistantMeta;
 }
 
-const MAX_INPUT_CHARS = 3000;
+const MAX_INPUT_CHARS = 2500;
 const MAX_STORED_MESSAGES = 30;
 
 const SUGGESTION_GROUPS = [
@@ -395,7 +395,7 @@ function Assistente() {
         </div>
         <div className="mt-1 flex items-center justify-between px-2 text-[10px] text-muted-foreground">
           <span>Enter envia · Shift+Enter quebra linha</span>
-          {input.length > 2000 && (
+          {input.length > 1800 && (
             <span className="tabular-nums">
               {input.length}/{MAX_INPUT_CHARS}
             </span>

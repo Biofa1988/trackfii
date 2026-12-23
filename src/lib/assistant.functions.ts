@@ -25,10 +25,10 @@ import {
   buildMarketHighlights,
   buildSalesTaxSummary,
   concentrationBySegment,
+  detectQueryIntents,
   matchMarketForQuery,
   monthlyChange,
   pct,
-  shouldIncludeFacts,
   variationFlags,
 } from "./assistant-context";
 import { createRateLimiter } from "./rate-limit";
@@ -51,13 +51,13 @@ export interface AssistantResponse {
   meta?: AssistantMeta;
 }
 
-const MODEL = "openai/gpt-6-astra" as const;
-const MAX_MESSAGES = 20;
-const MAX_MESSAGE_CHARS = 3000;
-const MAX_MENTIONED_TICKERS = 15;
-const MAX_RELEVANT_ROWS = 35;
-const MAX_PORTFOLIO_DIVIDENDS = 24;
-const MAX_CONTEXT_CHARS = 90_000;
+const MODEL = "openai/gpt-5.4-mini" as const;
+const MAX_MESSAGES = 14;
+const MAX_MESSAGE_CHARS = 2500;
+const MAX_MENTIONED_TICKERS = 10;
+const MAX_RELEVANT_ROWS = 25;
+const MAX_PORTFOLIO_DIVIDENDS = 16;
+const MAX_CONTEXT_CHARS = 35_000;
 
 const INSTRUCTIONS = `Você é o TrackFii AI, analista especialista da carteira de FIIs do usuário no app TrackFii.
 Responda sempre em português do Brasil, de forma direta, analítica, didática e bem estruturada em Markdown (use títulos curtos, listas e tabelas compactas quando comparar ou listar fundos).
@@ -83,11 +83,24 @@ Como ser realmente útil (evite respostas vagas ou recusas desnecessárias):
 
 Finalize análises relevantes com um bloco curto "Fontes e limitações" resumindo "fontes_e_limitacoes".`;
 
-/** Best-effort per-user throttle so one session cannot burn the AI quota. Resets with the worker. */
-const assistantLimiter = createRateLimiter({ windowMs: 10 * 60 * 1000, max: 20 });
+/** Best-effort per-user throttles (burst + daily) to protect AI credits. Resets with the worker. */
+const assistantBurstLimiter = createRateLimiter({ windowMs: 10 * 60 * 1000, max: 10 });
+const assistantDailyLimiter = createRateLimiter({ windowMs: 24 * 60 * 60 * 1000, max: 60 });
 
-function underRateLimit(userId: string, now = Date.now()): boolean {
-  return assistantLimiter.take(userId, now);
+function underRateLimit(userId: string, now = Date.now()): { ok: boolean; message?: string } {
+  if (!assistantBurstLimiter.take(userId, now)) {
+    return {
+      ok: false,
+      message: "Muitas análises em sequência. Aguarde alguns minutos e tente de novo.",
+    };
+  }
+  if (!assistantDailyLimiter.take(userId, now)) {
+    return {
+      ok: false,
+      message: "Você atingiu o limite diário de análises de IA. Tente novamente amanhã.",
+    };
+  }
+  return { ok: true };
 }
 
 export const askAssistant = createServerFn({ method: "POST" })
@@ -111,10 +124,11 @@ export const askAssistant = createServerFn({ method: "POST" })
   })
   .handler(async ({ data, context }): Promise<AssistantResponse> => {
     const startedAt = Date.now();
-    if (!underRateLimit(context.userId)) {
+    const rate = underRateLimit(context.userId);
+    if (!rate.ok) {
       return {
         answer: null,
-        error: "Muitas análises em sequência. Aguarde alguns minutos e tente de novo.",
+        error: rate.message ?? "Muitas análises em sequência. Aguarde alguns minutos e tente de novo.",
       };
     }
 
@@ -159,10 +173,13 @@ export const askAssistant = createServerFn({ method: "POST" })
     ).slice(0, MAX_MENTIONED_TICKERS);
 
     const portfolioTickers = positions.map((p) => p.ticker);
-    const factsWanted = shouldIncludeFacts(lastUserMessage);
+    const intents = detectQueryIntents(lastUserMessage);
     const factsTargets = Array.from(
-      new Set([...mentioned, ...(factsWanted ? portfolioTickers.slice(0, 5) : [])]),
-    ).slice(0, 8);
+      new Set([
+        ...(intents.facts ? mentioned : []),
+        ...(intents.facts ? portfolioTickers.slice(0, 5) : []),
+      ]),
+    ).slice(0, 6);
 
     let fundDivs: { ticker: string; comDate: string | null; payDate: string | null; value: number }[] = [];
     let fundDivsError: string | null = null;
@@ -375,9 +392,15 @@ export const askAssistant = createServerFn({ method: "POST" })
           segmento_usuario: asset?.segment ?? null,
           proventos_recebidos_12m: divsRecebidos12m,
           proventos_pagos_pelo_fundo_12m: fundDiv12m,
-          evolucao_proventos_12m: fromFund
-            ? fundByAsset.map((x) => ({ mes: x.month, rotulo: x.label, total: x.total }))
-            : null,
+          ...(intents.incomeHistory && fromFund
+            ? {
+                evolucao_proventos_12m: fundByAsset.map((x) => ({
+                  mes: x.month,
+                  rotulo: x.label,
+                  total: x.total,
+                })),
+              }
+            : {}),
         };
       })
       .sort((a, b) => b.valor_atual_aprox - a.valor_atual_aprox);
@@ -406,12 +429,15 @@ export const askAssistant = createServerFn({ method: "POST" })
 
     const usedSources: string[] = ["Carteira"];
     if (fromFund || divs.length > 0) usedSources.push("Proventos");
-    if (goal > 0) usedSources.push("Meta");
-    if (alertsContext.total_ativos > 0) usedSources.push("Alertas");
-    if (salesTax.vendas_no_ano > 0 || salesTax.lucro_realizado_acumulado_total !== 0) {
+    if (intents.goal && goal > 0) usedSources.push("Meta");
+    if (intents.alerts && alertsContext.total_ativos > 0) usedSources.push("Alertas");
+    if (
+      intents.tax &&
+      (salesTax.vendas_no_ano > 0 || salesTax.lucro_realizado_acumulado_total !== 0)
+    ) {
       usedSources.push("Vendas/IR");
     }
-    if (recentFacts.length > 0) usedSources.push("Fatos relevantes");
+    if (intents.facts && recentFacts.length > 0) usedSources.push("Fatos relevantes");
     if (allMarketFacts.length > 0) usedSources.push("Mercado");
 
     const dados = {
@@ -432,8 +458,8 @@ export const askAssistant = createServerFn({ method: "POST" })
         yield_on_cost_12m_pct:
           totalInvested > 0 ? round2((income12m / totalInvested) * 100) : 0,
       },
-      meta_de_renda: goalContext,
-      alertas: alertsContext,
+      ...(intents.goal ? { meta_de_renda: goalContext } : {}),
+      ...(intents.alerts ? { alertas: alertsContext } : {}),
       renda_estimada: {
         fonte: fromFund
           ? "proventos pagos pelos fundos (histórico público aplicado à posição atual)"
@@ -444,90 +470,88 @@ export const askAssistant = createServerFn({ method: "POST" })
           ? "Estimativa baseada no histórico público dos fundos e na posição atual; não garante pagamentos futuros."
           : "Sem histórico público disponível; usando proventos lançados manualmente pelo usuário.",
       },
-      proventos_a_receber: {
-        anunciados_total: upcomingTotal(announcedUpcoming),
-        anunciados: announcedUpcoming.slice(0, 20).map((u) => ({
-          ticker: u.ticker,
-          data_com: u.comDate,
-          data_pagamento: u.payDate,
-          por_cota: round2(u.value),
-          cotas_na_data_com: u.quantity,
-          valor_total: u.amount,
-        })),
-        estimados_total: round2(estimatedUpcoming.reduce((s, e) => s + e.amount, 0)),
-        estimados: estimatedUpcoming.slice(0, 20).map((e) => ({
-          ticker: e.ticker,
-          data_com_estimada: e.comDate,
-          data_pagamento_estimada: e.payDate,
-          por_cota_estimado: round2(e.value),
-          cotas: e.quantity,
-          valor_estimado: e.amount,
-        })),
-      },
+      ...(intents.incomeHistory
+        ? {
+            proventos_a_receber: {
+              anunciados_total: upcomingTotal(announcedUpcoming),
+              anunciados: announcedUpcoming.slice(0, 15).map((u) => ({
+                ticker: u.ticker,
+                data_com: u.comDate,
+                data_pagamento: u.payDate,
+                por_cota: round2(u.value),
+                cotas_na_data_com: u.quantity,
+                valor_total: u.amount,
+              })),
+              estimados_total: round2(estimatedUpcoming.reduce((s, e) => s + e.amount, 0)),
+              estimados: estimatedUpcoming.slice(0, 15).map((e) => ({
+                ticker: e.ticker,
+                data_com_estimada: e.comDate,
+                data_pagamento_estimada: e.payDate,
+                por_cota_estimado: round2(e.value),
+                cotas: e.quantity,
+                valor_estimado: e.amount,
+              })),
+            },
+            evolucao_dividendos_carteira_12m: evolution,
+            ultimos_proventos_registrados: [...divs]
+              .sort((a, b) => b.pay_date.localeCompare(a.pay_date))
+              .slice(0, MAX_PORTFOLIO_DIVIDENDS)
+              .map((d) => ({ ticker: d.ticker, amount: round2(d.amount), pay_date: d.pay_date })),
+          }
+        : {}),
       concentracao_por_segmento: concentration,
-      evolucao_dividendos_carteira_12m: evolution,
-      diagnostico_mensal_base: {
-        referencia_mes: todayIso.slice(0, 7),
-        ultimos_3_meses_total: last3Sum,
-        tres_meses_anteriores_total: prev3Sum,
-        variacao_3m_vs_3m_anteriores: round2(last3Sum - prev3Sum),
-        variacao_pct_3m_vs_3m_anteriores:
-          prev3Sum > 0 ? round2(((last3Sum - prev3Sum) / prev3Sum) * 100) : null,
-        maior_segmento: concentration[0] ?? null,
-        alerta_concentracao:
-          concentration[0] && concentration[0].pct_valor >= 40
-            ? `Maior concentração em ${concentration[0].segmento} (${concentration[0].pct_valor}% do valor).`
-            : null,
-      },
-      imposto_e_vendas: salesTax,
+      ...(intents.diagnosis
+        ? {
+            diagnostico_mensal_base: {
+              referencia_mes: todayIso.slice(0, 7),
+              ultimos_3_meses_total: last3Sum,
+              tres_meses_anteriores_total: prev3Sum,
+              variacao_3m_vs_3m_anteriores: round2(last3Sum - prev3Sum),
+              variacao_pct_3m_vs_3m_anteriores:
+                prev3Sum > 0 ? round2(((last3Sum - prev3Sum) / prev3Sum) * 100) : null,
+              maior_segmento: concentration[0] ?? null,
+              alerta_concentracao:
+                concentration[0] && concentration[0].pct_valor >= 40
+                  ? `Maior concentração em ${concentration[0].segmento} (${concentration[0].pct_valor}% do valor).`
+                  : null,
+            },
+          }
+        : {}),
+      ...(intents.tax ? { imposto_e_vendas: salesTax } : {}),
       carteira,
       proventos_recebidos_12m_total: dividendsLast12m(divs, today),
-      ultimos_proventos_registrados: [...divs]
-        .sort((a, b) => b.pay_date.localeCompare(a.pay_date))
-        .slice(0, MAX_PORTFOLIO_DIVIDENDS)
-        .map((d) => ({ ticker: d.ticker, amount: round2(d.amount), pay_date: d.pay_date })),
       indicadores_fiis_citados_ou_na_carteira: relevant,
-      fiis_filtrados_pela_pergunta: queryMatch,
-      destaques_mercado: highlights,
-      top10_radar_trackfii: topRadar,
-      fatos_relevantes_recentes: recentFacts.slice(0, 20),
+      ...(intents.market
+        ? {
+            fiis_filtrados_pela_pergunta: queryMatch,
+            destaques_mercado: highlights,
+            top10_radar_trackfii: topRadar.slice(0, 8),
+          }
+        : {}),
+      ...(intents.facts ? { fatos_relevantes_recentes: recentFacts.slice(0, 12) } : {}),
       comparacao_solicitada: {
         tickers_mencionados: mentioned,
-        observacao:
-          "Compare tickers presentes em indicadores_fiis_citados_ou_na_carteira, fiis_filtrados_pela_pergunta, destaques_mercado ou top10_radar_trackfii; se faltar ticker, informe indisponibilidade.",
       },
       fontes_e_limitacoes: {
-        carteira_transacoes_ativos_metas_alertas: {
-          fonte: "Supabase (tabelas do usuário autenticado, RLS)",
-          data_consulta: todayIso,
-        },
-        indicadores_mercado: {
-          fonte: "Fundamentus via tabela fii_market",
-          atualizado_em: marketUpdatedAt,
-          limitacao:
-            "Pode ter atraso de até ~1 dia útil; nem todos indicadores existem para todos os fundos.",
-        },
-        historico_proventos_fundos: {
-          fonte: "Fundamentus (histórico público por fundo), cache servidor ~30 min",
-          data_consulta: todayIso,
-          erro: fundDivsError,
-          limitacao: "Projeções e estimativas não garantem pagamentos futuros.",
-        },
-        fatos_relevantes: {
-          fonte: "Fundamentus / B3 FNET (cache servidor ~30 min)",
-          data_consulta: todayIso,
-          erro: factsError,
-          limitacao: "Contém apenas título/tipo/data/link; o conteúdo interno do PDF não é lido.",
-        },
-        imposto_e_vendas: {
-          fonte: "Cálculo estimado a partir das operações registradas no TrackFii",
-          limitacao:
-            "Não substitui notas de corretagem, informes oficiais ou orientação de contador.",
-        },
-        score_trackfii: {
-          fonte: "Cálculo interno TrackFii com pesos padrão",
-          limitacao: "Indicador quantitativo; não é recomendação de compra/venda.",
-        },
+        carteira_transacoes_ativos: "Supabase (RLS do usuário autenticado)",
+        indicadores_mercado: `Fundamentus (fii_market, atualizado em ${marketUpdatedAt ?? "desconhecido"}, atraso até ~1 dia útil)`,
+        historico_proventos_fundos: fundDivsError
+          ? `Fundamentus (indisponível: ${fundDivsError})`
+          : "Fundamentus (cache ~30 min; não garante pagamentos futuros)",
+        ...(intents.facts
+          ? {
+              fatos_relevantes: factsError
+                ? `Fundamentus/B3 FNET (indisponível: ${factsError})`
+                : "Fundamentus/B3 FNET (apenas metadados/link, sem ler conteúdo do PDF)",
+            }
+          : {}),
+        ...(intents.tax
+          ? {
+              imposto_e_vendas:
+                "Cálculo estimado a partir do app; não substitui notas de corretagem ou contador",
+            }
+          : {}),
+        score_trackfii: "Indicador quantitativo interno; não é recomendação de compra/venda",
       },
     };
 
@@ -538,17 +562,13 @@ export const askAssistant = createServerFn({ method: "POST" })
         if (dadosJson.length > MAX_CONTEXT_CHARS) {
           const compact = {
             ...dados,
-            ultimos_proventos_registrados: dados.ultimos_proventos_registrados.slice(0, 12),
-            top10_radar_trackfii: dados.top10_radar_trackfii.slice(0, 6),
             indicadores_fiis_citados_ou_na_carteira:
-              dados.indicadores_fiis_citados_ou_na_carteira.slice(0, 20),
-            fatos_relevantes_recentes: dados.fatos_relevantes_recentes.slice(0, 10),
-            carteira: dados.carteira.map((c) => ({
-              ...c,
-              evolucao_proventos_12m: Array.isArray(c.evolucao_proventos_12m)
-                ? c.evolucao_proventos_12m.slice(-6)
-                : c.evolucao_proventos_12m,
-            })),
+              dados.indicadores_fiis_citados_ou_na_carteira.slice(0, 15),
+            carteira: dados.carteira.map((c) => {
+              const rest = { ...c };
+              delete rest.evolucao_proventos_12m;
+              return rest;
+            }),
           };
           dadosJson = JSON.stringify(compact).slice(0, MAX_CONTEXT_CHARS);
         }
@@ -595,7 +615,8 @@ export const askAssistant = createServerFn({ method: "POST" })
           if (e.httpStatus === 402) {
             return {
               answer: null,
-              error: "Os créditos de IA do app acabaram. Fale com o responsável pelo TrackFii.",
+              error:
+                "Os créditos de IA do workspace no Lovable acabaram (HTTP 402). Recarregue os créditos em Settings → Plans & Billing no Lovable ou aguarde a renovação do ciclo.",
             };
           }
           return { answer: null, error: "O assistente não respondeu agora. Tente novamente." };

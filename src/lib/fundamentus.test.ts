@@ -1,7 +1,16 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { decodeLatin1, parseBRNumber, parseDetail, parseDividends, parseFacts, parseMarketTable } from "./fundamentus";
+import {
+  decodeLatin1,
+  fnetDocUrl,
+  parseBRNumber,
+  parseDetail,
+  parseDividends,
+  parseFacts,
+  parseFnet,
+  parseMarketTable,
+} from "./fundamentus";
 
 const fx = (name: string) => decodeLatin1(new Uint8Array(readFileSync(join(__dirname, "__fixtures__", name))));
 
@@ -39,5 +48,23 @@ describe("parsers", () => {
     const facts = parseFacts(fx("fatos.html"), "KNRI11");
     expect(facts[0]?.id).toBe("1297216");
     expect(facts[0]?.date).toBe("2026-08-20T08:46");
+  });
+  it("sanitizes B3 Fundos.NET document IDs before building external links", () => {
+    expect(fnetDocUrl("12345")).toBe(
+      "https://fnet.bmfbovespa.com.br/fnet/publico/exibirDocumento?id=12345",
+    );
+    expect(fnetDocUrl("123&evil=1")).toBe("");
+    const parsed = parseFnet({
+      data: [
+        { id: 999, dataEntrega: "20/08/2026 08:46", tipoDocumento: "Fato Relevante" },
+        {
+          id: "bad&x=1" as unknown as number,
+          dataEntrega: "20/08/2026 08:46",
+          tipoDocumento: "Inválido",
+        },
+      ],
+    });
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0]?.id).toBe("999");
   });
 });

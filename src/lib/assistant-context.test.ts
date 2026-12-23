@@ -5,6 +5,7 @@ import {
   buildMarketHighlights,
   buildSalesTaxSummary,
   concentrationBySegment,
+  detectQueryIntents,
   matchMarketForQuery,
   monthlyChange,
   pct,
@@ -292,5 +293,35 @@ describe("shouldIncludeFacts", () => {
     expect(shouldIncludeFacts("Por que KNRI11 caiu?")).toBe(true);
     expect(shouldIncludeFacts("Faça um diagnóstico mensal")).toBe(true);
     expect(shouldIncludeFacts("Qual meu preço médio em MXRF11?")).toBe(false);
+  });
+});
+
+describe("detectQueryIntents", () => {
+  it("keeps simple questions lean instead of attaching every heavy block", () => {
+    const intents = detectQueryIntents("Qual meu preço médio em MXRF11?");
+    expect(intents.diagnosis).toBe(false);
+    expect(intents.market).toBe(false);
+    expect(intents.tax).toBe(false);
+    expect(intents.facts).toBe(false);
+    expect(intents.alerts).toBe(false);
+    expect(intents.goal).toBe(false);
+  });
+
+  it("enables specific blocks when the question asks for them", () => {
+    expect(detectQueryIntents("Quanto devo de DARF pelas vendas?").tax).toBe(true);
+    expect(detectQueryIntents("Quais FIIs de logística estão descontados?").market).toBe(true);
+    expect(detectQueryIntents("Algum alerta disparou?").alerts).toBe(true);
+    expect(detectQueryIntents("Quanto falta para a minha meta?").goal).toBe(true);
+  });
+
+  it("enables all blocks for a full monthly diagnosis", () => {
+    const intents = detectQueryIntents("Faça um diagnóstico mensal da minha carteira");
+    expect(intents.diagnosis).toBe(true);
+    expect(intents.market).toBe(true);
+    expect(intents.incomeHistory).toBe(true);
+    expect(intents.tax).toBe(true);
+    expect(intents.facts).toBe(true);
+    expect(intents.alerts).toBe(true);
+    expect(intents.goal).toBe(true);
   });
 });

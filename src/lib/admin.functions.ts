@@ -3,6 +3,10 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
+import { createRateLimiter } from "./rate-limit";
+
+const adminReadLimiter = createRateLimiter({ windowMs: 10 * 60 * 1000, max: 30 });
+const adminRefreshLimiter = createRateLimiter({ windowMs: 10 * 60 * 1000, max: 5 });
 
 /** Checks the caller's own admin role row through their RLS-scoped client before any privileged read. */
 async function assertAdmin(supabase: SupabaseClient<Database>, userId: string) {
@@ -42,6 +46,9 @@ export const getAdminOverview = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }): Promise<AdminOverview> => {
     await assertAdmin(context.supabase, context.userId);
+    if (!adminReadLimiter.take(context.userId)) {
+      throw new Error("Muitas consultas ao painel em sequência. Aguarde alguns minutos.");
+    }
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
 
     const [usersRes, assetsRes, alertsRes, marketRes, logsRes, txsRes, divsRes, settingsRes] = await Promise.all([
@@ -120,6 +127,9 @@ export const refreshMarketNow = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }): Promise<{ funds: number; updatedAt: string }> => {
     await assertAdmin(context.supabase, context.userId);
+    if (!adminRefreshLimiter.take(context.userId)) {
+      throw new Error("Muitas atualizações manuais em sequência. Aguarde alguns minutos.");
+    }
     const { refreshMarket } = await import("./market.server");
     try {
       const r = await refreshMarket();

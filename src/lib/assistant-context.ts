@@ -413,3 +413,37 @@ export function shouldIncludeFacts(queryText: string): boolean {
     queryText,
   );
 }
+
+export interface AssistantQueryIntents {
+  diagnosis: boolean;
+  market: boolean;
+  incomeHistory: boolean;
+  tax: boolean;
+  facts: boolean;
+  alerts: boolean;
+  goal: boolean;
+}
+
+/**
+ * Classifies which optional context blocks a question actually needs, so the server avoids
+ * sending heavy JSON payloads (and burning AI credits) on simple questions.
+ */
+export function detectQueryIntents(queryText: string): AssistantQueryIntents {
+  const q = queryText.trim();
+  const diagnosis = /diagn[oó]stico|resumo\s*(geral|completo|mensal)|an[aá]lise\s*completa|como\s*est[aá]\s*minha\s*carteira|revise?\s*minha\s*carteira/i.test(q);
+  const market =
+    diagnosis ||
+    /radar|oportunidade|melhor(?:es)?|suger|recom|compar|ranking|mercado|barat|descont|p\/?\s*vp|log[ií]stic|shopping|papel|cri|laje|fof|agro|fiagro|h[ií]brid|urbana|aporte|investir|comprar|substitu|trocar/i.test(q);
+  const incomeHistory =
+    diagnosis ||
+    /provento|dividendo|rendimento|renda|evolu[çc]|12\s*m|m[eê]s|recebi|pag(a|ou|am)|yield|yoc|pre[çc]o[- ]teto/i.test(q);
+  const tax =
+    diagnosis ||
+    /ir\b|irpf|darf|imposto|venda|vend(i|er|eu)|lucro\s*realizado|preju[ií]zo|compens|declara[çc]|tribut/i.test(q);
+  const facts = shouldIncludeFacts(q);
+  const alerts = diagnosis || /alerta|gatilho|dispar|monitor|avis/i.test(q);
+  const goal =
+    diagnosis || /meta|objetivo|aposent|aporte|quanto\s*falta|liberdade|independ|simular/i.test(q);
+
+  return { diagnosis, market, incomeHistory, tax, facts, alerts, goal };
+}

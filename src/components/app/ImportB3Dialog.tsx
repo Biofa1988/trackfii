@@ -55,7 +55,12 @@ function SummaryItem({
 }
 
 /** Reads a B3 workbook (Posição or Movimentação) in the browser; the xlsx parser is loaded on demand. */
+const MAX_IMPORT_FILE_BYTES = 20 * 1024 * 1024;
+
 async function readSheets(file: File): Promise<B3Sheet[]> {
+  if (file.size > MAX_IMPORT_FILE_BYTES) {
+    throw new Error("O arquivo excede o limite de 20 MB.");
+  }
   const name = file.name.toLowerCase();
   if (name.endsWith(".csv") || name.endsWith(".txt")) {
     return [{ name: file.name, rows: parseCsvRows(await file.text()) }];
