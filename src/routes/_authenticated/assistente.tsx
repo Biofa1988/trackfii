@@ -50,6 +50,11 @@ interface UiMessage extends ChatMessage {
 const MAX_INPUT_CHARS = 2500;
 const MAX_STORED_MESSAGES = 30;
 
+const PROVIDER_LABELS: Record<string, string> = {
+  gemini: "Gemini",
+  lovable: "Lovable AI",
+};
+
 const SUGGESTION_GROUPS = [
   {
     label: "Diagnóstico e carteira",
@@ -259,7 +264,8 @@ function Assistente() {
               Agora consulto sua carteira, proventos pagos e a receber, meta de renda, alertas
               ativos, preço-teto, vendas/IR estimado, fatos relevantes e filtros de todo o mercado
               (por segmento, desconto em P/VP, DY e score). A conversa fica salva apenas no seu
-              navegador.
+              navegador. Se a IA estiver indisponível, o app gera um resumo automático com os seus
+              dados.
             </p>
             <div className="mt-4 space-y-3">
               {SUGGESTION_GROUPS.map((group) => (
@@ -311,6 +317,20 @@ function Assistente() {
                           {src}
                         </span>
                       ))}
+                      {m.meta.provider && (
+                        <span
+                          className="rounded-full border border-border px-2 py-0.5 text-[10px] font-medium"
+                          title={
+                            m.meta.model
+                              ? `Provedor usado nesta resposta: ${m.meta.model}`
+                              : "Resposta gerada localmente, sem provedor externo de IA"
+                          }
+                        >
+                          {m.meta.provider === "local"
+                            ? "Resumo local (sem IA)"
+                            : `IA: ${PROVIDER_LABELS[m.meta.provider] ?? m.meta.provider}`}
+                        </span>
+                      )}
                       {m.meta.elapsedMs > 0 && (
                         <span className="ml-1 tabular-nums">
                           · {(m.meta.elapsedMs / 1000).toFixed(1)}s
