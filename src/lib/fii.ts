@@ -484,6 +484,232 @@ export function capitalNeededForGoal(
   return round2(Math.max(0, needed));
 }
 
+/**
+ * Months to reach the monthly income goal contributing `monthlyContribution` every month at the
+ * portfolio's current monthly yield (monthly income / patrimony), with dividends not reinvested.
+ * Returns 0 when the goal is already met; null when inputs are invalid or it would take > 50 years.
+ */
+export function monthsToGoal(
+  monthlyIncome: number,
+  goal: number,
+  monthlyYield: number,
+  monthlyContribution: number,
+): number | null {
+  if (!(goal > 0)) return null;
+  if (monthlyIncome >= goal) return 0;
+  if (!(monthlyYield > 0) || !(monthlyContribution > 0)) return null;
+  const months = Math.ceil((goal - monthlyIncome) / (monthlyYield * monthlyContribution));
+  return Number.isFinite(months) && months <= 600 ? months : null;
+}
+
+/**
+ * Monthly contribution needed to reach the income goal in `months` months at the current monthly
+ * yield (dividends not reinvested). Returns 0 when the goal is already met; null when invalid.
+ */
+export function monthlyContributionForGoal(
+  monthlyIncome: number,
+  goal: number,
+  monthlyYield: number,
+  months: number,
+): number | null {
+  if (!(goal > 0) || !(months > 0)) return null;
+  if (monthlyIncome >= goal) return 0;
+  if (!(monthlyYield > 0)) return null;
+  const needed = (goal - monthlyIncome) / (monthlyYield * months);
+  return Number.isFinite(needed) && needed > 0 ? round2(needed) : null;
+}
+
+// ---------- Contribution simulator ----------
+
+export type ContributionMode = "proportional" | "equal" | "ceiling";
+
+export interface ContributionHolding {
+  ticker: string;
+  marketValue: number;
+  price: number;
+  /** Price ceiling for the target yield (12m dividends per share / target yield). */
+  ceiling?: number | null;
+}
+
+export interface ContributionWeight {
+  ticker: string;
+  price: number;
+  weight: number; // 0–1, sums to 1 among the chosen funds
+}
+
+/**
+ * Target weights for the next contribution among the held funds:
+ * - proportional: keeps each fund's current share of the portfolio (equal when there is no value);
+ * - equal: splits the contribution evenly across the funds;
+ * - ceiling: only funds at or within 10% above their price ceiling ("barato"/"justo" for the
+ *   target yield), weighted by how far the ceiling sits above the price.
+ * Funds without a positive price are skipped; returns [] when there is nothing eligible.
+ */
+export function contributionWeights(
+  holdings: ContributionHolding[],
+  mode: ContributionMode,
+): ContributionWeight[] {
+  const rows = holdings
+    .map((h) => ({
+      ticker: normalizeTicker(h.ticker),
+      price: Number(h.price),
+      marketValue: Math.max(0, Number(h.marketValue) || 0),
+      ceiling: h.ceiling ?? null,
+    }))
+    .filter((h) => h.ticker && Number.isFinite(h.price) && h.price > 0);
+
+  let raw: { ticker: string; price: number; raw: number }[];
+  if (mode === "proportional") {
+    const total = rows.reduce((s, h) => s + h.marketValue, 0);
+    raw = rows.map((h) => ({
+      ticker: h.ticker,
+      price: h.price,
+      raw: total > 0 ? h.marketValue : 1,
+    }));
+  } else if (mode === "equal") {
+    raw = rows.map((h) => ({ ticker: h.ticker, price: h.price, raw: 1 }));
+  } else {
+    raw = rows.flatMap((h) => {
+      const status = ceilingStatus(h.price, h.ceiling);
+      if (!h.ceiling || status == null || status === "caro") return [];
+      return [{ ticker: h.ticker, price: h.price, raw: h.ceiling / h.price }];
+    });
+  }
+
+  const positive = raw.filter((r) => r.raw > 0);
+  const total = positive.reduce((s, r) => s + r.raw, 0);
+  if (!(total > 0)) return [];
+  return positive
+    .map((r) => ({ ticker: r.ticker, price: r.price, weight: r.raw / total }))
+    .sort((a, b) => b.weight - a.weight || a.ticker.localeCompare(b.ticker));
+}
+
+export interface ContributionTarget {
+  ticker: string;
+  weight: number;
+  price: number;
+  /** Fund's dividends per share in the last 12 months, for the added income estimate. */
+  dividendPerShare12m?: number;
+}
+
+export interface ContributionAllocation {
+  ticker: string;
+  quantity: number;
+  price: number;
+  cost: number;
+  /** Estimated monthly income added by these shares (quantity × 12m dividends per share / 12). */
+  monthlyIncome: number;
+}
+
+export interface ContributionPlan {
+  amount: number;
+  allocations: ContributionAllocation[];
+  spent: number;
+  leftover: number;
+  /** Estimated monthly income added by the whole plan. */
+  monthlyIncome: number;
+}
+
+/**
+ * Allocates an amount across funds in whole shares, following the target weights.
+ * Buying one share changes Σ|spent − target| by: −price while the share still fits under the
+ * target budget, price − 2×room when it crosses the target, and +price once at/above it.
+ * Each pass buys shares of the affordable fund with the smallest change (moving the plan closest
+ * to the targets), in bulk while a whole share still fits the budget. `leftover` is cash that
+ * cannot buy a whole share.
+ */
+export function planContribution(amount: number, targets: ContributionTarget[]): ContributionPlan {
+  const budget = Number(amount);
+  const rows = targets
+    .map((t) => ({
+      ticker: normalizeTicker(t.ticker),
+      weight: Number(t.weight),
+      price: Number(t.price),
+      dividendPerShare12m: Math.max(0, Number(t.dividendPerShare12m) || 0),
+    }))
+    .filter(
+      (t) =>
+        t.ticker &&
+        Number.isFinite(t.weight) &&
+        t.weight > 0 &&
+        Number.isFinite(t.price) &&
+        t.price > 0,
+    );
+  const totalWeight = rows.reduce((s, t) => s + t.weight, 0);
+  if (!(budget > 0) || rows.length === 0 || !(totalWeight > 0)) {
+    return {
+      amount: budget > 0 ? round2(budget) : 0,
+      allocations: [],
+      spent: 0,
+      leftover: budget > 0 ? round2(budget) : 0,
+      monthlyIncome: 0,
+    };
+  }
+
+  const EPS = 1e-9;
+  const items = rows.map((t) => ({
+    ...t,
+    target: (budget * t.weight) / totalWeight,
+    allocated: 0,
+    quantity: 0,
+  }));
+  let remaining = budget;
+
+  for (let guard = 0; guard < items.length * 4 + 8; guard++) {
+    let best: (typeof items)[number] | null = null;
+    let bestDelta = Infinity;
+    for (const t of items) {
+      if (t.price > remaining + EPS) continue;
+      const room = t.target - t.allocated;
+      const delta = room <= EPS ? t.price : room >= t.price - EPS ? -t.price : t.price - 2 * room;
+      const better =
+        best == null ||
+        delta < bestDelta - EPS ||
+        (Math.abs(delta - bestDelta) <= EPS &&
+          (t.weight > best.weight + EPS ||
+            (Math.abs(t.weight - best.weight) <= EPS && t.ticker < best.ticker)));
+      if (better) {
+        best = t;
+        bestDelta = delta;
+      }
+    }
+    if (best == null) break;
+
+    const affordable = Math.floor((remaining + EPS) / best.price);
+    const room = best.target - best.allocated;
+    const qty =
+      room <= EPS
+        ? affordable // already at/above target: leftover cash stays in this fund's whole shares
+        : room >= best.price - EPS
+          ? Math.min(Math.floor((room + EPS) / best.price), affordable)
+          : 1;
+    if (qty < 1) break;
+    best.allocated += qty * best.price;
+    remaining -= qty * best.price;
+    best.quantity += qty;
+  }
+
+  const allocations = items
+    .filter((t) => t.quantity > 0)
+    .map((t) => ({
+      ticker: t.ticker,
+      quantity: t.quantity,
+      price: round2(t.price),
+      cost: round2(t.quantity * t.price),
+      monthlyIncome: round2((t.quantity * t.dividendPerShare12m) / 12),
+    }))
+    .sort((a, b) => b.cost - a.cost || a.ticker.localeCompare(b.ticker));
+  const spent = round2(allocations.reduce((s, a) => s + a.cost, 0));
+  const monthlyIncome = round2(allocations.reduce((s, a) => s + a.monthlyIncome, 0));
+  return {
+    amount: round2(budget),
+    allocations,
+    spent,
+    leftover: round2(Math.max(0, budget - spent)),
+    monthlyIncome,
+  };
+}
+
 export function isAlertTriggered(
   direction: "above" | "below",
   target: number,

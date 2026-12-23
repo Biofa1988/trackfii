@@ -37,6 +37,7 @@ import { TransactionDialog } from "@/components/app/TransactionDialog";
 import { AssetDialog } from "@/components/app/AssetDialog";
 import { ImportB3Dialog } from "@/components/app/ImportB3Dialog";
 import { CeilingBadge, TargetYieldControl } from "@/components/app/price-ceiling";
+import { ContributionSimulator } from "@/components/app/ContributionSimulator";
 
 function downloadCsv(filename: string, content: string) {
   const blob = new Blob([content], { type: "text/csv;charset=utf-8;" });
@@ -252,6 +253,7 @@ function Carteira() {
         <TabsList className="mb-4">
           <TabsTrigger value="posicoes">Posições</TabsTrigger>
           <TabsTrigger value="operacoes">Operações</TabsTrigger>
+          <TabsTrigger value="simulador">Simulador</TabsTrigger>
         </TabsList>
 
         <TabsContent value="posicoes">
@@ -446,6 +448,10 @@ function Carteira() {
               ))}
             </ul>
           )}
+        </TabsContent>
+
+        <TabsContent value="simulador">
+          <ContributionSimulator portfolio={p} />
         </TabsContent>
       </Tabs>
     </div>

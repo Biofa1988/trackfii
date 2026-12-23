@@ -3,13 +3,17 @@ import {
   capitalNeededForGoal,
   ceilingStatus,
   computePositions,
+  contributionWeights,
   dividendYieldOnPrice,
   estimatedUpcomingDividends,
   fundDividendsPerShare,
   goalProgress,
   isAlertTriggered,
+  monthlyContributionForGoal,
   monthlyFundDividends,
+  monthsToGoal,
   normalizeSegment,
+  planContribution,
   priceCeiling,
   projectedMonthlyIncome,
   quantityHeldAt,
@@ -121,6 +125,211 @@ describe("goals", () => {
   it("computes capital still needed at current yield", () => {
     // R$100k yielding R$800/month (0.8%) → R$1000 goal needs R$125k → R$25k more
     expect(capitalNeededForGoal(1000, 800, 100000)).toBe(25000);
+  });
+});
+
+describe("projection to the income goal", () => {
+  // R$100k yielding R$800/month (0.8% a month); goal R$1000/month → missing R$200/month.
+  it("estimates months to the goal from a monthly contribution", () => {
+    // R$1000/month at 0.8% adds R$8/month → R$200 / R$8 = 25 months.
+    expect(monthsToGoal(800, 1000, 0.008, 1000)).toBe(25);
+    // Rounds up partial months.
+    expect(monthsToGoal(800, 900, 0.008, 1000)).toBe(13);
+  });
+
+  it("returns 0 when the goal is already reached", () => {
+    expect(monthsToGoal(1000, 1000, 0.008, 500)).toBe(0);
+    expect(monthsToGoal(1200, 1000, 0.008, 500)).toBe(0);
+    expect(monthlyContributionForGoal(1000, 1000, 0.008, 60)).toBe(0);
+  });
+
+  it("returns null for invalid inputs or a horizon over 50 years", () => {
+    expect(monthsToGoal(800, 1000, 0, 1000)).toBeNull();
+    expect(monthsToGoal(800, 1000, 0.008, 0)).toBeNull();
+    expect(monthsToGoal(800, 0, 0.008, 1000)).toBeNull();
+    expect(monthlyContributionForGoal(800, 1000, 0, 60)).toBeNull();
+    expect(monthlyContributionForGoal(800, 1000, 0.008, 0)).toBeNull();
+    // 1 cent a month at 0.001% a month would take far more than 600 months.
+    expect(monthsToGoal(800, 1000, 0.00001, 0.01)).toBeNull();
+  });
+
+  it("computes the monthly contribution for a deadline", () => {
+    // Missing R$200/month; 60 months at 0.8% → 200 / (0.008 × 60) = 416.67/month.
+    expect(monthlyContributionForGoal(800, 1000, 0.008, 60)).toBe(416.67);
+    expect(monthlyContributionForGoal(800, 1000, 0.008, 12)).toBe(2083.33);
+  });
+});
+
+describe("contribution weights", () => {
+  const holdings = [
+    { ticker: "HGLG11", marketValue: 6000, price: 150, ceiling: 160 },
+    { ticker: "MXRF11", marketValue: 4000, price: 10, ceiling: 12 },
+  ];
+
+  it("keeps the current portfolio weights in proportional mode", () => {
+    const weights = contributionWeights(holdings, "proportional");
+    expect(weights.map((w) => w.ticker)).toEqual(["HGLG11", "MXRF11"]);
+    expect(weights[0]!.weight).toBeCloseTo(0.6, 6);
+    expect(weights[1]!.weight).toBeCloseTo(0.4, 6);
+  });
+
+  it("splits evenly in equal mode", () => {
+    const weights = contributionWeights(holdings, "equal");
+    expect(weights.every((w) => Math.abs(w.weight - 0.5) < 1e-9)).toBe(true);
+  });
+
+  it("falls back to equal weights when there is no market value yet", () => {
+    const weights = contributionWeights(
+      [
+        { ticker: "HGLG11", marketValue: 0, price: 150 },
+        { ticker: "MXRF11", marketValue: 0, price: 10 },
+      ],
+      "proportional",
+    );
+    expect(weights[0]!.weight).toBeCloseTo(0.5, 6);
+  });
+
+  it("skips funds without a positive price and zero-weight funds in proportional mode", () => {
+    const proportional = contributionWeights(
+      [
+        { ticker: "HGLG11", marketValue: 6000, price: 150 },
+        { ticker: "ZERO11", marketValue: 0, price: 10 },
+        { ticker: "NOPR11", marketValue: 1000, price: 0 },
+      ],
+      "proportional",
+    );
+    expect(proportional).toHaveLength(1);
+    expect(proportional[0]!.ticker).toBe("HGLG11");
+    expect(proportional[0]!.weight).toBe(1);
+    expect(contributionWeights([{ ticker: "X", marketValue: 10, price: -1 }], "equal")).toEqual([]);
+  });
+
+  it("picks only funds at/just above their ceiling and tilts to those furthest below it", () => {
+    const weights = contributionWeights(
+      [
+        { ticker: "HGLG11", marketValue: 100, price: 150, ceiling: 160 }, // room 6.7%
+        { ticker: "MXRF11", marketValue: 100, price: 10, ceiling: 12 }, // room 20%
+        { ticker: "JUST11", marketValue: 100, price: 170, ceiling: 160 }, // within 10%: justo
+        { ticker: "CARO11", marketValue: 100, price: 200, ceiling: 160 }, // 25% above: excluded
+        { ticker: "SEMTETO", marketValue: 100, price: 100, ceiling: null }, // no history
+      ],
+      "ceiling",
+    );
+    expect(weights.map((w) => w.ticker)).toEqual(["MXRF11", "HGLG11", "JUST11"]);
+    const mxrf = weights.find((w) => w.ticker === "MXRF11")!;
+    const hglg = weights.find((w) => w.ticker === "HGLG11")!;
+    expect(mxrf.weight).toBeGreaterThan(hglg.weight);
+    expect(weights.reduce((s, w) => s + w.weight, 0)).toBeCloseTo(1, 9);
+  });
+
+  it("returns no weights in ceiling mode when every fund is above the ceiling", () => {
+    expect(
+      contributionWeights(
+        [{ ticker: "CARO11", marketValue: 100, price: 200, ceiling: 160 }],
+        "ceiling",
+      ),
+    ).toEqual([]);
+  });
+});
+
+describe("planContribution", () => {
+  it("buys whole shares following the target weights and estimates added income", () => {
+    const plan = planContribution(1000, [
+      { ticker: "HGLG11", weight: 0.6, price: 150, dividendPerShare12m: 12 },
+      { ticker: "MXRF11", weight: 0.4, price: 10, dividendPerShare12m: 1.2 },
+    ]);
+    const hglg = plan.allocations.find((a) => a.ticker === "HGLG11")!;
+    const mxrf = plan.allocations.find((a) => a.ticker === "MXRF11")!;
+    expect(hglg.quantity).toBe(4);
+    expect(hglg.cost).toBe(600);
+    expect(hglg.monthlyIncome).toBe(4);
+    expect(mxrf.quantity).toBe(40);
+    expect(mxrf.cost).toBe(400);
+    expect(mxrf.monthlyIncome).toBe(4);
+    expect(plan.spent).toBe(1000);
+    expect(plan.leftover).toBe(0);
+    expect(plan.monthlyIncome).toBe(8);
+  });
+
+  it("keeps leftover cash that cannot buy another whole share", () => {
+    const single = planContribution(200, [{ ticker: "HGLG11", weight: 1, price: 150 }]);
+    expect(single.allocations).toHaveLength(1);
+    expect(single.allocations[0]!.quantity).toBe(1);
+    expect(single.allocations[0]!.cost).toBe(150);
+    expect(single.spent).toBe(150);
+    expect(single.leftover).toBe(50);
+
+    const tooSmall = planContribution(100, [{ ticker: "HGLG11", weight: 1, price: 150 }]);
+    expect(tooSmall.allocations).toEqual([]);
+    expect(tooSmall.spent).toBe(0);
+    expect(tooSmall.leftover).toBe(100);
+  });
+
+  it("avoids over-concentrating in the cheaper fund when a high-priced fund needs a full share", () => {
+    // Equal targets of R$75: the R$100 share cannot be bought alone with 75, so the plan combines
+    // 1 share of the R$100 fund with 5 shares of the R$10 fund (R$150 total) instead of 15 cheap shares.
+    const plan = planContribution(150, [
+      { ticker: "AAA11", weight: 0.5, price: 10 },
+      { ticker: "BBB11", weight: 0.5, price: 100 },
+    ]);
+    const cheap = plan.allocations.find((a) => a.ticker === "AAA11")!;
+    const expensive = plan.allocations.find((a) => a.ticker === "BBB11")!;
+    expect(cheap.quantity).toBe(5);
+    expect(cheap.cost).toBe(50);
+    expect(expensive.quantity).toBe(1);
+    expect(expensive.cost).toBe(100);
+    expect(plan.spent).toBe(150);
+    expect(plan.leftover).toBe(0);
+  });
+
+  it("spends the budget across equally weighted funds with whole shares", () => {
+    const plan = planContribution(1000, [
+      { ticker: "AAA11", weight: 0.5, price: 10 },
+      { ticker: "BBB11", weight: 0.5, price: 100 },
+    ]);
+    expect(plan.allocations.find((a) => a.ticker === "AAA11")!.quantity).toBe(50);
+    expect(plan.allocations.find((a) => a.ticker === "BBB11")!.quantity).toBe(5);
+    expect(plan.spent).toBe(1000);
+    expect(plan.leftover).toBe(0);
+  });
+
+  it("ignores invalid targets and returns the amount as leftover when nothing can be bought", () => {
+    expect(planContribution(0, [{ ticker: "HGLG11", weight: 1, price: 150 }])).toEqual({
+      amount: 0,
+      allocations: [],
+      spent: 0,
+      leftover: 0,
+      monthlyIncome: 0,
+    });
+    expect(planContribution(100, [])).toEqual({
+      amount: 100,
+      allocations: [],
+      spent: 0,
+      leftover: 100,
+      monthlyIncome: 0,
+    });
+    const plan = planContribution(500, [
+      { ticker: "NOPR11", weight: 1, price: 0 },
+      { ticker: "NOWEIGHT", weight: 0, price: 10 },
+      { ticker: "HGLG11", weight: 1, price: 150 },
+    ]);
+    expect(plan.allocations).toHaveLength(1);
+    expect(plan.allocations[0]!.ticker).toBe("HGLG11");
+    expect(plan.allocations[0]!.quantity).toBe(3);
+    expect(plan.spent).toBe(450);
+    expect(plan.leftover).toBe(50);
+  });
+
+  it("normalizes weights that do not sum to 1", () => {
+    const plan = planContribution(300, [
+      { ticker: "AAA11", weight: 2, price: 10 },
+      { ticker: "BBB11", weight: 1, price: 100 },
+    ]);
+    // Target budgets: R$200 and R$100 → 20 × R$10 + 1 × R$100.
+    expect(plan.allocations.find((a) => a.ticker === "AAA11")!.quantity).toBe(20);
+    expect(plan.allocations.find((a) => a.ticker === "BBB11")!.quantity).toBe(1);
+    expect(plan.spent).toBe(300);
+    expect(plan.leftover).toBe(0);
   });
 });
 

@@ -35,6 +35,7 @@
 - [x] Cartões do Resumo (renda mensal, proventos 12m, yield on cost) usando os proventos pagos pelos fundos
 - [x] Painel admin: busca, ordenação, paginação e “última atividade” real por usuário
 - [x] Categorias padronizadas dos ativos (Papel, Tijolo, Desenvolvimento, FOF, Híbrido, Fiagro) com migração dos tipos antigos
+- [x] Simulador de aporte na Carteira: prazo/aporte para a meta de renda e plano de compras em cotas inteiras (proporcional, igual ou só até o preço teto)
 - [ ] Bloqueado/decisão do usuário: login Microsoft, push
 
 ## Fase 4 (confiabilidade dos dados)
