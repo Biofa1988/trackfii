@@ -1519,3 +1519,55 @@ export function buildB3TradesCsv(txs: TxInput[]): string {
 
   return `${CSV_BOM}${[header, ...rows].join("\r\n")}`;
 }
+
+export interface PaidDividendSyncItem {
+  ticker: string;
+  pay_date: string; // YYYY-MM-DD
+  comDate: string | null;
+  valuePerShare: number;
+  quantity: number;
+  amount: number;
+}
+
+/**
+ * Paid public dividends (payDate <= today) that the user was entitled to on the data com and
+ * hasn't registered yet. Matching by ticker + pay_date keeps syncs idempotent and leaves
+ * existing manual entries untouched.
+ */
+export function paidDividendsToSync(
+  fundDivs: UpcomingDividendInput[],
+  txs: TxInput[],
+  existing: DividendInput[],
+  today: string, // YYYY-MM-DD
+  months = 12,
+): PaidDividendSyncItem[] {
+  const seen = new Set(
+    existing.map((d) => `${normalizeTicker(d.ticker)}|${d.pay_date.slice(0, 10)}`),
+  );
+  const cutoffDate = new Date(isoDate(today));
+  cutoffDate.setUTCMonth(cutoffDate.getUTCMonth() - months);
+  const cutoff = cutoffDate.toISOString().slice(0, 10);
+
+  const out: PaidDividendSyncItem[] = [];
+  for (const d of fundDivs) {
+    const payDate = d.payDate?.slice(0, 10);
+    if (!payDate || payDate > today || payDate < cutoff || !(Number(d.value) > 0)) continue;
+    const ticker = normalizeTicker(d.ticker);
+    const key = `${ticker}|${payDate}`;
+    if (seen.has(key)) continue;
+    const quantity = quantityHeldAt(txs, ticker, d.comDate);
+    if (quantity <= 0) continue;
+    const amount = round2(quantity * Number(d.value));
+    if (!(amount > 0)) continue;
+    seen.add(key);
+    out.push({
+      ticker,
+      pay_date: payDate,
+      comDate: d.comDate,
+      valuePerShare: Number(d.value),
+      quantity,
+      amount,
+    });
+  }
+  return out.sort((a, b) => b.pay_date.localeCompare(a.pay_date));
+}

@@ -258,6 +258,7 @@ import {
   buildPositionsCsv,
   computeIrpf,
   isB3Open,
+  paidDividendsToSync,
   quoteRefreshMs,
 } from "./fii";
 
@@ -363,5 +364,53 @@ describe("IRPF FII", () => {
     expect(s!.dividends).toBeCloseTo(400, 2);
     expect(s!.dividendsByTicker["MXRF11"]).toBeCloseTo(200, 2);
     expect(s!.dividendsByTicker["HGLG11"]).toBeCloseTo(200, 2);
+  });
+});
+
+describe("paidDividendsToSync", () => {
+  const txs = [
+    { ticker: "MXRF11", kind: "buy" as const, quantity: 100, price: 10, fees: 0, trade_date: "2026-06-01" },
+  ];
+
+  it("selects only paid dividends entitled on data com that are not yet registered", () => {
+    const out = paidDividendsToSync(
+      [
+        { ticker: "mxrf11", comDate: "2026-05-30", payDate: "2026-06-15", value: 0.1 }, // bought after data com
+        { ticker: "MXRF11", comDate: "2026-06-30", payDate: "2026-07-15", value: 0.1 }, // already registered
+        { ticker: "MXRF11", comDate: "2026-07-31", payDate: "2026-08-14", value: 0.11 }, // should sync
+        { ticker: "MXRF11", comDate: "2026-07-31", payDate: "2026-08-14", value: 0.11 }, // duplicate row
+        { ticker: "MXRF11", comDate: "2026-12-30", payDate: "2027-01-15", value: 0.1 }, // future payment
+      ],
+      txs,
+      [{ ticker: "MXRF11", amount: 10, pay_date: "2026-07-15" }],
+      "2026-12-23",
+    );
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({
+      ticker: "MXRF11",
+      pay_date: "2026-08-14",
+      quantity: 100,
+      amount: 11,
+    });
+  });
+
+  it("ignores payments older than the requested month window", () => {
+    const out = paidDividendsToSync(
+      [{ ticker: "MXRF11", comDate: "2026-06-30", payDate: "2025-10-15", value: 0.1 }],
+      [
+        {
+          ticker: "MXRF11",
+          kind: "buy",
+          quantity: 100,
+          price: 10,
+          fees: 0,
+          trade_date: "2025-01-01",
+        },
+      ],
+      [],
+      "2026-12-23",
+      12,
+    );
+    expect(out).toEqual([]);
   });
 });
