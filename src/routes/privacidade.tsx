@@ -46,7 +46,8 @@ function Privacidade() {
       <h2>Segurança</h2>
       <p>
         Os dados trafegam com criptografia (HTTPS) e ficam armazenados com criptografia em repouso. Cada registro é protegido por regras de acesso no banco
-        de dados: só você consegue ver e alterar a sua carteira.
+        de dados: só você consegue ver e alterar a sua carteira. O relatório mensal em PDF é gerado localmente no seu navegador e não é enviado a
+        servidores do TrackFii.
       </p>
       <h2>Fontes de dados de mercado</h2>
       <p>Cotações vêm da B3, com Yahoo Finance e brapi como alternativas, indicadores do Fundamentus e documentos do sistema Fundos.NET da B3. Esses serviços não recebem seus dados pessoais.</p>

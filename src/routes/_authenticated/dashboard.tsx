@@ -4,6 +4,8 @@ import { useSuspenseQuery } from "@tanstack/react-query";
 import { BellRing, Coins, Landmark, Percent, Plus, TrendingUp, Wallet } from "lucide-react";
 import { useAlertEvents } from "@/hooks/use-ticker-events";
 import { useDashboardMetrics } from "@/hooks/use-dashboard-metrics";
+import { useIncomeSummary } from "@/hooks/use-income";
+import type { MonthlyReportInput } from "@/lib/monthly-report";
 import {
   alertsQuery,
   assetsQuery,
@@ -25,6 +27,7 @@ import { TransactionDialog } from "@/components/app/TransactionDialog";
 import { KpiGrid } from "@/components/app/dashboard/KpiGrid";
 import { PeriodFilter } from "@/components/app/dashboard/PeriodFilter";
 import { PatrimonyChart } from "@/components/app/dashboard/PatrimonyChart";
+import { MonthlyReportButton } from "@/components/app/MonthlyReportButton";
 
 export const Route = createFileRoute("/_authenticated/dashboard")({
   head: () => ({
@@ -57,10 +60,81 @@ function Dashboard() {
   const m = useDashboardMetrics(period);
   const { p, income } = m;
   const { totals, positions } = p;
+  // The report always covers 12 months, regardless of the chart filter selected on the dashboard.
+  const reportIncome = useIncomeSummary(p, 12);
 
   const { data: alerts } = useSuspenseQuery(alertsQuery);
   const evaluate = useAlertEvaluator(p, useAlertEvents(alerts));
   const triggered = alerts.filter((a) => evaluate(a).hit);
+
+  const reportInput: MonthlyReportInput = {
+    generatedAt: new Date().toISOString(),
+    goal: p.goal,
+    positions: positions.map((x) => ({
+      ticker: x.ticker,
+      segment: x.segment,
+      quantity: x.quantity,
+      avgPrice: x.avgPrice,
+      price: x.price,
+      priceSource: x.priceSource,
+      marketValue: x.marketValue,
+      invested: x.invested,
+      gain: x.gain,
+      gainPct: x.gainPct,
+      dividends12m: x.dividends12m,
+      fundDividends12m: x.fundDividends12m,
+      totalGain: x.totalGain,
+      totalGainPct: x.totalGainPct,
+    })),
+    totals: {
+      patrimony: totals.patrimony,
+      invested: totals.invested,
+      gain: totals.gain,
+      gainPct: totals.gainPct,
+      income12m: reportIncome.income12m,
+      monthlyIncome: reportIncome.monthlyIncome,
+      yieldOnCost: reportIncome.yieldOnCost,
+      dividendsReceived: totals.dividendsReceived,
+      totalGain: totals.totalGain,
+      totalGainPct: totals.totalGainPct,
+    },
+    income: {
+      monthlyIncome: reportIncome.monthlyIncome,
+      income12m: reportIncome.income12m,
+      yieldOnCost: reportIncome.yieldOnCost,
+      source: reportIncome.source,
+      months: reportIncome.months,
+      loading: reportIncome.loading,
+      hasData: reportIncome.hasData,
+    },
+    history: m.bench.data?.history ?? [],
+    transactions: p.transactions.map((t) => ({
+      ticker: t.ticker,
+      kind: t.kind,
+      quantity: Number(t.quantity),
+      price: Number(t.price),
+      fees: Number(t.fees),
+      trade_date: t.trade_date,
+    })),
+    dividends: p.dividends.map((d) => ({
+      ticker: d.ticker,
+      amount: Number(d.amount),
+      pay_date: d.pay_date,
+    })),
+    alerts: alerts.map((a) => ({ ticker: a.ticker, kind: a.kind, active: a.active })),
+    triggeredAlerts: triggered.map((a) => ({
+      ticker: a.ticker,
+      description: describeAlert(a),
+      current: evaluate(a).current,
+    })),
+    quotes: {
+      marketOpen: p.quotesState.marketOpen,
+      updatedAt: p.quotesState.updatedAt,
+      warning: p.quotesState.warning,
+      errors: p.quotesState.errors,
+      sources: p.quotesState.sources,
+    },
+  };
 
   const bySegment = Object.values(
     positions.reduce<Record<string, { name: string; value: number }>>((acc, x) => {
@@ -127,7 +201,13 @@ function Dashboard() {
               · {formatBRL(totals.dividendsReceived)} em proventos
             </p>
           </div>
-          <PeriodFilter value={period} onChange={setPeriod} />
+          <div className="flex flex-wrap items-center gap-2">
+            <MonthlyReportButton
+              input={reportInput}
+              disabled={m.historyLoading || reportIncome.loading}
+            />
+            <PeriodFilter value={period} onChange={setPeriod} />
+          </div>
         </div>
       </section>
 
