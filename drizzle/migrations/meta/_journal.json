@@ -36,6 +36,13 @@
       "when": 1796324043374,
       "tag": "0004_restrict_has_role",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798035554985,
+      "tag": "0005_protect_activity_and_admin_roles",
+      "breakpoints": true
     }
   ]
 }

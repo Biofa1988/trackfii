@@ -57,11 +57,23 @@ export const getBenchmark = createServerFn({ method: "POST" })
       fees: Number(t.fees),
       trade_date: t.trade_date,
     }));
-    const holdings = computePositions(txInputs)
+    const candidates = computePositions(txInputs)
       .filter((p) => p.quantity > 0)
       .slice(0, 30)
       .filter((p) => /^[A-Z]{4}[0-9]{1,2}[A-Z]?$/.test(p.ticker))
       .map((p) => ({ ticker: p.ticker, quantity: p.quantity }));
+
+    // Only symbols present in our B3 fund catalogue may become outbound Yahoo paths.
+    let holdings: { ticker: string; quantity: number }[] = [];
+    if (candidates.length > 0) {
+      const { data: knownFunds, error: marketError } = await context.supabase
+        .from("fii_market")
+        .select("ticker")
+        .in("ticker", candidates.map((p) => p.ticker));
+      if (marketError) throw new Error("Não foi possível validar os fundos da carteira.");
+      const knownTickers = new Set((knownFunds ?? []).map((f) => f.ticker));
+      holdings = candidates.filter((p) => knownTickers.has(p.ticker));
+    }
 
     const months = lastMonths(new Date());
     const years = Array.from(new Set(months.map((m) => Number(m.slice(0, 4)))));
