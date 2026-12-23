@@ -1,6 +1,14 @@
 // Server-only helpers: load with `await import("./market.server")` inside server function handlers.
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
-import { decodeLatin1, parseDividends, parseMarketTable, type DividendEvent, type MarketRow } from "./fundamentus";
+import {
+  decodeLatin1,
+  parseDividends,
+  parseFacts,
+  parseMarketTable,
+  type DividendEvent,
+  type FactItem,
+  type MarketRow,
+} from "./fundamentus";
 
 export const FUNDAMENTUS = "https://www.fundamentus.com.br";
 export const HEADERS = { "User-Agent": "Mozilla/5.0 (compatible; TrackFii/1.0)", Accept: "text/html,application/json" };
@@ -33,6 +41,38 @@ export async function fetchFundDividends(tickers: string[]): Promise<{ ticker: s
   const failed = results.filter((r) => r.status === "rejected").length;
   if (failed > 0) console.error("dividend fetch failed for", failed, "of", tickers.length, "tickers");
   return results.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+}
+
+const factsCache = new Map<string, { at: number; items: FactItem[] }>();
+const FACTS_TTL_MS = 30 * 60 * 1000;
+
+/**
+ * Recent material facts per fund (Fundamentus), cached for 30 minutes per ticker.
+ * Used by TrackFii AI so it can reference recent fund announcements without hammering Fundamentus.
+ */
+export async function fetchFundFacts(
+  tickers: string[],
+  perTickerLimit = 4,
+): Promise<FactItem[]> {
+  const now = Date.now();
+  const unique = Array.from(new Set(tickers)).slice(0, 8);
+  const results = await Promise.allSettled(
+    unique.map(async (t) => {
+      const hit = factsCache.get(t);
+      if (hit && now - hit.at < FACTS_TTL_MS) return hit.items.slice(0, perTickerLimit);
+      const items = parseFacts(
+        await fetchLatin1(`${FUNDAMENTUS}/fii_fatos_relevantes.php?papel=${t}`),
+        t,
+      ).slice(0, 10);
+      factsCache.set(t, { at: now, items });
+      return items.slice(0, perTickerLimit);
+    }),
+  );
+  const failed = results.filter((r) => r.status === "rejected").length;
+  if (failed > 0) console.error("facts fetch failed for", failed, "of", unique.length, "tickers");
+  return results
+    .flatMap((r) => (r.status === "fulfilled" ? r.value : []))
+    .sort((a, b) => b.date.localeCompare(a.date));
 }
 
 /** Records a data refresh outcome for the admin panel. Never throws. */
